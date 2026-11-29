@@ -1,3 +1,4 @@
+import datetime
 import logging
 from typing import Any
 
@@ -5,10 +6,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api import deps
-from app.models.knowledge import KnowledgeEntity, KnowledgeSource
+from app.models.knowledge import KnowledgeEntity, KnowledgeFact, KnowledgeSource
+from app.models.project import Project
+from app.models.snippet import Snippet
+from app.models.snippet_version import SnippetVersion
+from app.models.user import User
 from app.schemas.knowledge import (
     KnowledgeEntityCreate,
     KnowledgeEntityResponse,
+    KnowledgeFactCreate,
+    KnowledgeFactResponse,
+    KnowledgeFactReview,
     KnowledgeRelationCreate,
     KnowledgeRelationResponse,
     KnowledgeSearchResult,
@@ -23,6 +31,99 @@ from app.services.knowledge_service import knowledge_service
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+@router.post("/facts", response_model=KnowledgeFactResponse)
+def create_knowledge_fact(
+    fact_in: KnowledgeFactCreate,
+    db: Session = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """Create a private, unreviewed fact without modifying legacy entities."""
+    if not db.query(KnowledgeEntity).filter(KnowledgeEntity.id == fact_in.entity_id).first():
+        raise HTTPException(status_code=404, detail="Knowledge entity not found")
+    if fact_in.project_id is not None:
+        project = (
+            db.query(Project)
+            .filter(Project.id == fact_in.project_id, Project.user_id == current_user.id)
+            .first()
+        )
+        if not project:
+            raise HTTPException(status_code=404, detail="Owned project not found")
+    if fact_in.snippet_version_id is not None:
+        version = (
+            db.query(SnippetVersion)
+            .join(Snippet, SnippetVersion.snippet_id == Snippet.id)
+            .filter(
+                SnippetVersion.id == fact_in.snippet_version_id,
+                Snippet.project_id == fact_in.project_id,
+            )
+            .first()
+        )
+        if not version or fact_in.project_id is None:
+            raise HTTPException(status_code=404, detail="Snippet version not found in owned project")
+    values = fact_in.model_dump()
+    fact = KnowledgeFact(**values, owner_id=current_user.id, review_status="candidate")
+    db.add(fact)
+    db.commit()
+    db.refresh(fact)
+    return fact
+
+
+@router.get("/facts", response_model=list[KnowledgeFactResponse])
+def list_knowledge_facts(
+    entity_id: int | None = Query(None, gt=0),
+    db: Session = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """List only the caller's facts."""
+    query = knowledge_service.visible_facts_query(db, int(current_user.id))
+    if entity_id is not None:
+        query = query.filter(KnowledgeFact.entity_id == entity_id)
+    return query.order_by(KnowledgeFact.id).all()
+
+
+@router.post("/facts/{fact_id}/review", response_model=KnowledgeFactResponse)
+def review_knowledge_fact(
+    fact_id: int,
+    review: KnowledgeFactReview,
+    db: Session = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """Record an explicit, owner-only review; this does not execute referenced tests."""
+    fact = knowledge_service.visible_facts_query(db, int(current_user.id)).filter(KnowledgeFact.id == fact_id).first()
+    if not fact:
+        raise HTTPException(status_code=404, detail="Knowledge fact not found")
+    if fact.review_status != "candidate":
+        raise HTTPException(status_code=409, detail="Fact has already been reviewed")
+    if review.status == "reviewed":
+        if not fact.evidence:
+            raise HTTPException(status_code=422, detail="Evidence is required for review")
+        if fact.kind in {"correction", "experience"} and not fact.test_reference:
+            raise HTTPException(status_code=422, detail="A regression test reference is required for review")
+        if fact.kind == "experience" and not fact.snippet_version_id:
+            raise HTTPException(status_code=422, detail="The referenced snippet version is no longer available")
+    fact.review_status = review.status
+    fact.review_note = review.note
+    fact.reviewed_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    db.commit()
+    db.refresh(fact)
+    return fact
+
+
+@router.delete("/facts/{fact_id}", status_code=204)
+def delete_knowledge_fact(
+    fact_id: int,
+    db: Session = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> None:
+    fact = (
+        db.query(KnowledgeFact).filter(KnowledgeFact.id == fact_id, KnowledgeFact.owner_id == current_user.id).first()
+    )
+    if not fact:
+        raise HTTPException(status_code=404, detail="Knowledge fact not found")
+    db.delete(fact)
+    db.commit()
 
 
 @router.get("/metrics", response_model=RepositoryHealthMetrics)

@@ -1,13 +1,154 @@
+import json
+import logging
 import re
+import subprocess
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.models.knowledge import KnowledgeEntity
 
+logger = logging.getLogger(__name__)
+
 
 class PowerShellKnowledgeValidator:
-    """Validates generated PowerShell code against verified knowledge entities to eliminate hallucinations."""
+    """Report limited checks against available knowledge, not full script correctness."""
+
+    @staticmethod
+    def _value_kind(type_name: str) -> str | None:
+        normalized = type_name.strip().lower()
+        if normalized in {"bool", "boolean", "system.boolean", "switch", "switchparameter"}:
+            return "boolean"
+        if normalized.endswith("[]") or normalized in {"list", "collection", "array"}:
+            return "collection"
+        return None
+
+    @staticmethod
+    def _parse_commands(script_content: str) -> dict[str, Any]:
+        parser = Path(__file__).resolve().parent.parent / "scripts" / "analyze_command_arguments.ps1"
+        process = subprocess.run(
+            ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(parser)],
+            input=script_content,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        result = json.loads(process.stdout)
+        if not isinstance(result, dict) or not isinstance(result.get("commands"), list):
+            raise ValueError("PowerShell parser returned an invalid response")
+        return result
+
+    def validate_semantics(self, script_content: str, db: Session) -> dict[str, Any]:
+        try:
+            parsed = self._parse_commands(script_content)
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            logger.warning("Semantic validation unavailable: %s", exc)
+            return {
+                "status": "unavailable",
+                "findings": [{"code": "parser_unavailable", "message": str(exc)}],
+                "metrics": {"checked": 0, "unresolved": 0, "type_mismatches": 0, "mapping_mismatches": 0},
+            }
+
+        errors = parsed.get("errors")
+        if errors:
+            return {
+                "status": "unavailable",
+                "findings": [{"code": "syntax_error", "message": str(message)} for message in errors],
+                "metrics": {"checked": 0, "unresolved": 0, "type_mismatches": 0, "mapping_mismatches": 0},
+            }
+
+        findings: list[dict[str, Any]] = []
+        checked = 0
+        unresolved = 0
+        for command in parsed["commands"]:
+            name = command.get("name")
+            if not isinstance(name, str):
+                continue
+            matches = (
+                db.query(KnowledgeEntity)
+                .filter(KnowledgeEntity.canonical_name.ilike(name), KnowledgeEntity.category == "cmdlet")
+                .all()
+            )
+            arguments = command.get("parameters", [])
+            if len(matches) != 1:
+                unresolved += len(arguments)
+                continue
+            details = matches[0].structured_details
+            if not isinstance(details, dict):
+                unresolved += len(arguments)
+                continue
+            parameters = details.get("parameters", [])
+            if not isinstance(parameters, list):
+                unresolved += len(arguments)
+                continue
+            parameter_types = {
+                p["name"].lower(): p["type"]
+                for p in parameters
+                if isinstance(p, dict) and isinstance(p.get("name"), str) and isinstance(p.get("type"), str)
+            }
+            types = {name: self._value_kind(type_name) for name, type_name in parameter_types.items()}
+            for argument in arguments:
+                parameter = argument.get("name")
+                kind = argument.get("kind")
+                expected = types.get(parameter.lower()) if isinstance(parameter, str) else None
+                type_name = parameter_types.get(parameter.lower(), "") if isinstance(parameter, str) else ""
+                if expected is None or kind not in {"boolean", "collection"}:
+                    unresolved += 1
+                    continue
+                if kind == "boolean" and type_name.strip().lower() in {"bool[]", "boolean[]", "system.boolean[]"}:
+                    unresolved += 1
+                    continue
+                checked += 1
+                if expected != kind:
+                    findings.append(
+                        {
+                            "code": "type_mismatch",
+                            "command": name,
+                            "parameter": parameter,
+                            "line": argument.get("line"),
+                            "expected": expected,
+                            "actual": kind,
+                            "message": "Potential mismatch between literal and documented parameter kinds.",
+                        }
+                    )
+
+            mappings = details.get("mappings", [])
+            if isinstance(mappings, list):
+                for mapping in mappings:
+                    if not isinstance(mapping, dict):
+                        continue
+                    parameter = mapping.get("parameter")
+                    mapping_type = mapping.get("value_type")
+                    expected = types.get(parameter.lower()) if isinstance(parameter, str) else None
+                    actual = self._value_kind(mapping_type) if isinstance(mapping_type, str) else None
+                    if expected is None or actual is None:
+                        unresolved += 1
+                        continue
+                    checked += 1
+                    if expected != actual:
+                        findings.append(
+                            {
+                                "code": "mapping_mismatch",
+                                "command": name,
+                                "parameter": parameter,
+                                "expected": expected,
+                                "actual": actual,
+                                "message": "Declared mapping kind differs from documented parameter kind.",
+                            }
+                        )
+
+        return {
+            "status": "findings" if findings else ("partial" if unresolved or not checked else "checked"),
+            "findings": findings,
+            "metrics": {
+                "checked": checked,
+                "unresolved": unresolved,
+                "type_mismatches": sum(f["code"] == "type_mismatch" for f in findings),
+                "mapping_mismatches": sum(f["code"] == "mapping_mismatch" for f in findings),
+            },
+        }
 
     @staticmethod
     def extract_invoked_cmdlets(script_content: str) -> list[str]:
@@ -67,6 +208,7 @@ class PowerShellKnowledgeValidator:
                 if total_cmdlets > 0
                 else "No external cmdlets detected."
             ),
+            "semantics": self.validate_semantics(script_content, db),
         }
 
 

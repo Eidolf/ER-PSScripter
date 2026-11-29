@@ -3,6 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { getSnippets, createSnippet } from '../api/snippets';
 import type { Snippet } from '../api/snippets';
 import { generateScript } from '../api/generator';
+import type { SemanticValidation } from '../api/generator';
+import SemanticValidationNotice from '../components/SemanticValidationNotice';
+import { getProjects } from '../api/projects';
+import type { Project } from '../api/projects';
+import { getCurrentUser } from '../api/users';
 import TagInput from '../components/TagInput';
 import ExplanationModal from '../components/ExplanationModal';
 import { getSettings } from '../api/settings';
@@ -16,6 +21,14 @@ export default function Generator() {
     const [generatedCode, setGeneratedCode] = useState('');
     const [tokenUsage, setTokenUsage] = useState<{ prompt_tokens: number; completion_tokens: number; total_tokens: number } | null>(null);
     const [ragInfo, setRagInfo] = useState<{ count: number; snippets: string[] } | null>(null);
+    const [semanticValidation, setSemanticValidation] = useState<SemanticValidation>();
+    const [knowledgeConflicts, setKnowledgeConflicts] = useState(0);
+    const [ownedProjects, setOwnedProjects] = useState<Project[]>([]);
+    const [projectScope, setProjectScope] = useState('');
+    const [productScope, setProductScope] = useState('');
+    const [versionScope, setVersionScope] = useState('');
+    const [moduleScope, setModuleScope] = useState('');
+    const [scopeError, setScopeError] = useState('');
     const [loading, setLoading] = useState(false);
     const [generating, setGenerating] = useState(false);
     const [categories, setCategories] = useState<string[]>(STANDARD_CATEGORIES);
@@ -37,6 +50,12 @@ export default function Generator() {
 
     useEffect(() => {
         loadData();
+        Promise.all([getProjects(), getCurrentUser()])
+            .then(([projects, user]) => setOwnedProjects(projects.filter(project => project.user_id === user.id)))
+            .catch(error => {
+                console.error('Failed to load project scope', error);
+                setScopeError('Project scope is unavailable.');
+            });
     }, []);
 
     const loadData = async () => {
@@ -159,15 +178,33 @@ export default function Generator() {
 
     const handleGenerate = async () => {
         if (!prompt) return;
+        if (versionScope.trim() && !productScope.trim()) {
+            alert('Specify a product when using a product version.');
+            return;
+        }
+        if (projectScope && snippets.some(snippet =>
+            selectedSnippetIds.includes(snippet.id) && snippet.project_id !== Number(projectScope)
+        )) {
+            alert('Selected snippets must belong to the selected project.');
+            return;
+        }
         setGenerating(true);
         setGeneratedCode(''); // Clear previous
         setTokenUsage(null);
+        setSemanticValidation(undefined);
+        setKnowledgeConflicts(0);
         try {
             const response = await generateScript({
                 prompt,
-                snippet_ids: selectedSnippetIds
+                snippet_ids: selectedSnippetIds,
+                project_id: projectScope ? Number(projectScope) : undefined,
+                product: productScope.trim() || undefined,
+                product_version: versionScope.trim() || undefined,
+                module_name: moduleScope.trim() || undefined,
             });
             setGeneratedCode(response.content);
+            setSemanticValidation(response.rag_info?.validation?.semantics);
+            setKnowledgeConflicts(response.rag_info?.knowledge_conflicts ?? 0);
 
             if (response.explanation) {
                 setExplanation(response.explanation);
@@ -256,6 +293,29 @@ export default function Generator() {
                         </div>
 
                         <div className="flex flex-col gap-2 mb-4">
+                            <label className="text-sm text-gray-600 dark:text-gray-300">
+                                Optional knowledge scope
+                                <select
+                                    className="w-full p-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600"
+                                    value={projectScope}
+                                    onChange={event => setProjectScope(event.target.value)}
+                                >
+                                    <option value="">No project scope</option>
+                                    {ownedProjects.map(project => (
+                                        <option key={project.id} value={project.id}>{project.name}</option>
+                                    ))}
+                                </select>
+                            </label>
+                            {scopeError && <p className="text-sm text-red-600" role="alert">{scopeError}</p>}
+                            <input placeholder="Product (optional)" aria-label="Product scope" value={productScope}
+                                onChange={event => setProductScope(event.target.value)}
+                                className="w-full p-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600" />
+                            <input placeholder="Product version (optional)" aria-label="Product version scope" value={versionScope}
+                                onChange={event => setVersionScope(event.target.value)}
+                                className="w-full p-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600" />
+                            <input placeholder="Module (optional)" aria-label="Module scope" value={moduleScope}
+                                onChange={event => setModuleScope(event.target.value)}
+                                className="w-full p-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600" />
                             <input
                                 placeholder="Search snippets..."
                                 className="w-full p-2 text-sm border rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -431,6 +491,12 @@ export default function Generator() {
                                 </div>
                             )}
                         </div>
+                        <SemanticValidationNotice report={semanticValidation} />
+                        {knowledgeConflicts > 0 && (
+                            <p role="alert" className="bg-amber-950 text-amber-100 px-4 py-2 text-sm">
+                                {knowledgeConflicts} conflicting knowledge group(s) were omitted. Review the facts before use.
+                            </p>
+                        )}
                         <div className="flex-1 p-4 overflow-auto custom-scrollbar relative">
                             {generatedCode ? (
                                 <pre className="font-mono text-sm text-green-400 whitespace-pre-wrap pb-8">{generatedCode}</pre>

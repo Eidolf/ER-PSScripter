@@ -5,9 +5,10 @@ import logging
 from typing import Any
 
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session
 
-from app.models.knowledge import KnowledgeEntity, KnowledgeRelation, KnowledgeSource
+from app.models.knowledge import KnowledgeEntity, KnowledgeFact, KnowledgeRelation, KnowledgeSource
+from app.models.project import Project
 from app.models.snippet import Snippet
 from app.schemas.knowledge import (
     KnowledgeEntityCreate,
@@ -20,6 +21,14 @@ logger = logging.getLogger(__name__)
 
 
 class KnowledgeService:
+    @staticmethod
+    def visible_facts_query(db: Session, owner_id: int) -> Query[KnowledgeFact]:
+        owned_projects = db.query(Project.id).filter(Project.user_id == owner_id)
+        return db.query(KnowledgeFact).filter(
+            KnowledgeFact.owner_id == owner_id,
+            or_(KnowledgeFact.project_id.is_(None), KnowledgeFact.project_id.in_(owned_projects)),
+        )
+
     @staticmethod
     def compute_content_hash(canonical_name: str, structured_details: dict[str, Any]) -> str:
         serialized = json.dumps({"name": canonical_name.lower(), "details": structured_details}, sort_keys=True)

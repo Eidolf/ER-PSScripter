@@ -5,6 +5,7 @@ export interface Project {
     id: number;
     name: string;
     description?: string;
+    user_id?: number | null;
     created_at: string;
 }
 

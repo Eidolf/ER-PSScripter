@@ -6,6 +6,8 @@ import { DiffEditor } from '@monaco-editor/react';
 import { getSnippet, updateSnippet, createSnippet, getSnippetVersions, deleteSnippetVersion } from '../api/snippets';
 import type { Snippet, SnippetVersion } from '../api/snippets';
 import { generateScript } from '../api/generator';
+import type { SemanticValidation } from '../api/generator';
+import SemanticValidationNotice from '../components/SemanticValidationNotice';
 import SaveSnippetModal from '../components/SaveSnippetModal';
 import AiEditModal from '../components/AiEditModal';
 import ExplanationModal from '../components/ExplanationModal';
@@ -272,9 +274,11 @@ Write-Output "Current date is: $date"
 
     // RAG Info State
     const [ragInfo, setRagInfo] = useState<{ count: number; snippets: string[] } | null>(null);
+    const [semanticValidation, setSemanticValidation] = useState<{ code: string; report: SemanticValidation }>();
 
     const handleAiSubmit = async (instruction: string) => {
         setIsAiProcessing(true);
+        setSemanticValidation(undefined);
         try {
             const prompt = `Original Code:\n\`\`\`powershell\n${code}\n\`\`\`\n\nInstruction:\n${instruction}`;
             const response = await generateScript({
@@ -282,6 +286,9 @@ Write-Output "Current date is: $date"
                 snippet_ids: []
             });
             setCode(response.content);
+            if (response.rag_info?.validation?.semantics) {
+                setSemanticValidation({ code: response.content, report: response.rag_info.validation.semantics });
+            }
             setShowAiModal(false);
 
             if (response.explanation) {
@@ -488,6 +495,7 @@ Write-Output "Current date is: $date"
                         )}
                     </div>
 
+                    {semanticValidation?.code === code && <SemanticValidationNotice report={semanticValidation.report} />}
                     {showTerminal && (
                         <div className="bg-gray-900 rounded-xl shadow-lg h-2/5 overflow-hidden flex flex-col min-h-[150px]">
                             <div className="flex justify-between items-center px-4 py-2 border-b border-gray-700 bg-gray-800">

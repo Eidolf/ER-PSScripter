@@ -1,10 +1,31 @@
 import client from './client';
 
-
+export interface SemanticValidation {
+    status: 'checked' | 'partial' | 'findings' | 'unavailable';
+    findings: Array<{
+        code: string;
+        message: string;
+        command?: string;
+        parameter?: string;
+        line?: number;
+        expected?: string;
+        actual?: string;
+    }>;
+    metrics: {
+        checked: number;
+        unresolved: number;
+        type_mismatches: number;
+        mapping_mismatches: number;
+    };
+}
 
 export interface GenerateRequest {
     prompt: string;
     snippet_ids: number[];
+    project_id?: number;
+    product?: string;
+    product_version?: string;
+    module_name?: string;
 }
 
 export interface GenerateResponse {
@@ -19,6 +40,8 @@ export interface GenerateResponse {
         count: number;
         snippets: string[];
         knowledge_entities?: string[];
+        reviewed_fact_ids?: number[];
+        knowledge_conflicts?: number;
         validation?: {
             is_valid: boolean;
             confidence_score: number;
@@ -36,6 +59,7 @@ export interface GenerateResponse {
                 source_type: string;
             }>;
             validation_message: string;
+            semantics?: SemanticValidation;
         };
     };
     validation?: {

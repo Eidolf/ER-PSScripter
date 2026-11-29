@@ -1,16 +1,79 @@
 import logging
 import re
 
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app.models.knowledge import KnowledgeEntity
+from app.models.knowledge import KnowledgeEntity, KnowledgeFact
 from app.schemas.knowledge import KnowledgeEntityResponse, KnowledgeSearchResult
 from app.services.embedding_service import embedding_service
+from app.services.knowledge_service import knowledge_service
 
 logger = logging.getLogger(__name__)
 
 
 class KnowledgeRetrievalService:
+    def retrieve_reviewed_facts(
+        self,
+        db: Session,
+        prompt: str,
+        owner_id: int,
+        project_id: int | None = None,
+        product: str | None = None,
+        product_version: str | None = None,
+        module_name: str | None = None,
+        limit: int = 6,
+    ) -> tuple[list[KnowledgeFact], int]:
+        query = (
+            knowledge_service.visible_facts_query(db, owner_id)
+            .join(KnowledgeEntity, KnowledgeFact.entity_id == KnowledgeEntity.id)
+            .filter(KnowledgeFact.review_status == "reviewed")
+        )
+        for column, value in (
+            (KnowledgeFact.product, product),
+            (KnowledgeFact.product_version, product_version),
+            (KnowledgeFact.module_name, module_name),
+        ):
+            query = query.filter(
+                or_(column.is_(None), func.lower(column) == value.lower()) if value else column.is_(None)
+            )
+        query = query.filter(
+            or_(KnowledgeFact.project_id.is_(None), KnowledgeFact.project_id == project_id)
+            if project_id is not None
+            else KnowledgeFact.project_id.is_(None)
+        )
+        words = {word.lower() for word in re.findall(r"[A-Za-z0-9_.-]+", prompt) if len(word) >= 3}
+        candidates: list[tuple[KnowledgeFact, int]] = []
+        for fact, entity_name in query.with_entities(KnowledgeFact, KnowledgeEntity.canonical_name).all():
+            if not fact.evidence or (fact.kind == "experience" and not fact.snippet_version_id):
+                continue
+            names = [str(entity_name), str(fact.parameter_name or "")]
+            names += re.split(r"[-_.]", str(entity_name))
+            names += re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z]|$)|[0-9]+", str(fact.parameter_name or ""))
+            matches = words.intersection(name.lower() for name in names if len(name) >= 3)
+            if matches:
+                score = 2 if str(entity_name).lower() in words or str(fact.parameter_name or "").lower() in words else 1
+                candidates.append((fact, score))
+
+        groups: dict[tuple[int, str], set[tuple[str, str]]] = {}
+        for fact, _ in candidates:
+            if (
+                fact.kind != "experience"
+                and fact.parameter_name
+                and fact.value_type != "unknown"
+                and fact.cardinality != "unknown"
+            ):
+                key = (int(fact.entity_id), str(fact.parameter_name).lower())
+                groups.setdefault(key, set()).add((str(fact.value_type), str(fact.cardinality)))
+        conflicts = {key for key, values in groups.items() if len(values) > 1}
+        candidates = [
+            (fact, score)
+            for fact, score in candidates
+            if (int(fact.entity_id), str(fact.parameter_name or "").lower()) not in conflicts
+        ]
+        candidates.sort(key=lambda item: (-item[1], -(item[0].project_id is not None), int(item[0].id)))
+        return [fact for fact, _ in candidates[:limit]], len(conflicts)
+
     @staticmethod
     def extract_powershell_tokens(query: str) -> list[str]:
         # Extract potential cmdlet-like words (Verb-Noun) or module names

@@ -8,6 +8,7 @@ export interface Snippet {
     tags: string[];
     category?: string;
     source?: string;
+    project_id?: number | null;
     created_at: string;
     has_embedding: boolean;
 }
@@ -19,7 +20,7 @@ export interface SnippetCreate {
     tags: string[];
     category?: string;
     source?: string;
-    project_id?: number;
+    project_id?: number | null;
     relative_path?: string;
     is_duplicate?: boolean;
     parent_version_id?: number;

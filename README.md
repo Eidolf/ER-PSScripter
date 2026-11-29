@@ -74,6 +74,16 @@ ER-PSScripter is a production-ready application designed to analyze, manage, and
 - [Architecture](./docs/architecture/overview.md)
 - [Contributing](./docs/contributing.md)
 - [API Docs](http://localhost:13021/docs)
+- [Knowledge evolution and limitations](./IMPLEMENTATION_SUMMARY.md)
+- [Offline knowledge benchmark](./backend/benchmarks/README.md)
+
+Reviewed knowledge facts, corrections and experiences can be managed through the
+authenticated knowledge facts API. New entries start as private candidates;
+project-scoped entries require an owned project. Evidence and test references are
+user assertions, not automatically verified. The generator can apply optional
+project, product, version and module scope. Semantic validation is limited and
+does not guarantee correctness. The application backup does not include knowledge
+or snippet versions: use a complete database backup before migrations or rollback.
 
 ## Deployment
 

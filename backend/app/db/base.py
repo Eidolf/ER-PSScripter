@@ -4,7 +4,7 @@ from app.models.snippet_version import SnippetVersion  # noqa
 from app.models.snippet import Snippet  # noqa
 from app.models.setting import SystemSetting  # noqa
 from app.models.user import User  # noqa
-from app.models.knowledge import KnowledgeEntity, KnowledgeSource, KnowledgeRelation  # noqa
+from app.models.knowledge import KnowledgeEntity, KnowledgeSource, KnowledgeRelation, KnowledgeFact  # noqa
 
 __all__ = [
     "Base",
@@ -15,4 +15,5 @@ __all__ = [
     "KnowledgeEntity",
     "KnowledgeSource",
     "KnowledgeRelation",
+    "KnowledgeFact",
 ]

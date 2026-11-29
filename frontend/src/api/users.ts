@@ -22,6 +22,11 @@ export const getUsers = async (): Promise<User[]> => {
     return response.data;
 };
 
+export const getCurrentUser = async (): Promise<User> => {
+    const response = await client.get('/users/me');
+    return response.data;
+};
+
 export const createUser = async (user: UserCreate): Promise<User> => {
     const response = await client.post('/users/', user);
     return response.data;

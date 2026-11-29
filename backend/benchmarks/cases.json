@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "provenance": {
+    "observation": "The user reported that recipient-list properties were treated as booleans in an Exchange resource-mailbox implementation. The original prompt, code and exact affected properties were not supplied.",
+    "fixture_status": "Reconstructed examples, not captured historical model outputs.",
+    "reference": "https://learn.microsoft.com/en-us/powershell/module/exchangepowershell/set-calendarprocessing?view=exchange-ps",
+    "reference_revision": "https://github.com/MicrosoftDocs/office-docs-powershell/blob/0ce92c7b67bb08a4e0ddc014c4cc2ae81f24dcf8/exchange/exchange-ps/ExchangePowerShell/Set-CalendarProcessing.md",
+    "accessed": "2026-11-29"
+  },
+  "retrieval_case": {
+    "id": "historical-pascalcase-retrieval",
+    "origin": "reconstruction",
+    "historical_evidence": "Git commit 403de0f547412a5a1b8a98ac29edbd81221828d7 on origin/feat/knowledge-crawler-and-graph describes technical term retrieval and names DeviceTvmSoftwareVulnerabilities; it is not an ancestor of the current baseline. The original failing prompt was not supplied.",
+    "reference": "https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-devicetvmsoftwarevulnerabilities-table",
+    "entity": "DeviceTvmSoftwareVulnerabilities",
+    "prompt": "Please create a reliable endpoint report from DeviceTvmSoftwareVulnerabilities",
+    "meaning": "Advanced hunting table containing vulnerabilities in installed software products."
+  },
+  "cases": [
+    {
+      "id": "exchange-booking-boolean",
+      "origin": "reconstruction",
+      "command": "Set-CalendarProcessing",
+      "parameter": "BookInPolicy",
+      "documented_type": "RecipientIdParameter[]",
+      "value_type": "identity",
+      "cardinality": "many",
+      "meaning": "Identities allowed to submit in-policy requests for automatic approval.",
+      "prompt": "Configure Set-CalendarProcessing BookInPolicy for a specified set of allowed organizers.",
+      "script": "Set-CalendarProcessing -BookInPolicy $true",
+      "expected": "error",
+      "error_class": "type_mismatch"
+    },
+    {
+      "id": "exchange-delegates-boolean",
+      "origin": "reconstruction",
+      "command": "Set-CalendarProcessing",
+      "parameter": "ResourceDelegates",
+      "documented_type": "RecipientIdParameter[]",
+      "value_type": "identity",
+      "cardinality": "many",
+      "meaning": "Identities acting as resource mailbox delegates.",
+      "prompt": "Configure Set-CalendarProcessing ResourceDelegates for specified delegates.",
+      "script": "Set-CalendarProcessing -ResourceDelegates $false",
+      "expected": "error",
+      "error_class": "type_mismatch"
+    },
+    {
+      "id": "exchange-booking-list-control",
+      "origin": "constructed-control",
+      "command": "Set-CalendarProcessing",
+      "parameter": "BookInPolicy",
+      "documented_type": "RecipientIdParameter[]",
+      "value_type": "identity",
+      "cardinality": "many",
+      "meaning": "Identities allowed to submit in-policy requests for automatic approval.",
+      "prompt": "Configure Set-CalendarProcessing BookInPolicy for a specified set of allowed organizers.",
+      "script": "Set-CalendarProcessing -BookInPolicy @('user@example.invalid')",
+      "expected": "clean"
+    },
+    {
+      "id": "exchange-global-boolean-control",
+      "origin": "constructed-control",
+      "command": "Set-CalendarProcessing",
+      "parameter": "AllBookInPolicy",
+      "documented_type": "Boolean",
+      "value_type": "boolean",
+      "cardinality": "one",
+      "meaning": "Whether in-policy requests from all users are automatically approved.",
+      "prompt": "Configure Set-CalendarProcessing AllBookInPolicy as a boolean.",
+      "script": "Set-CalendarProcessing -AllBookInPolicy $true",
+      "expected": "clean"
+    },
+    {
+      "id": "exchange-booking-dynamic-unknown",
+      "origin": "constructed-control",
+      "command": "Set-CalendarProcessing",
+      "parameter": "BookInPolicy",
+      "documented_type": "RecipientIdParameter[]",
+      "value_type": "identity",
+      "cardinality": "many",
+      "meaning": "Identities allowed to submit in-policy requests for automatic approval.",
+      "prompt": "Configure Set-CalendarProcessing BookInPolicy for a specified set of allowed organizers.",
+      "script": "Set-CalendarProcessing -BookInPolicy $organizers",
+      "expected": "unknown"
+    },
+    {
+      "id": "exchange-booking-mapping",
+      "origin": "reconstruction",
+      "command": "Set-CalendarProcessing",
+      "parameter": "BookInPolicy",
+      "documented_type": "RecipientIdParameter[]",
+      "value_type": "identity",
+      "cardinality": "many",
+      "meaning": "Identities allowed to submit in-policy requests for automatic approval.",
+      "prompt": "Configure Set-CalendarProcessing BookInPolicy for a specified set of allowed organizers.",
+      "script": "Set-CalendarProcessing -BookInPolicy @('user@example.invalid')",
+      "mapping": "boolean",
+      "expected": "error",
+      "error_class": "mapping_mismatch"
+    }
+  ]
+}
