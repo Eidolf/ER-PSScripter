@@ -172,6 +172,74 @@ def test_crawler_handoff_keeps_new_task_busy(db: Session, monkeypatch: pytest.Mo
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("stop_during_handoff", [False, True])
+def test_crawler_handoff_waits_for_daemon_cleanup(
+    db: Session, monkeypatch: pytest.MonkeyPatch, stop_during_handoff: bool
+) -> None:
+    from app.services import knowledge_crawler
+
+    monkeypatch.setattr(knowledge_crawler, "SessionLocal", lambda: Session(db.get_bind()))
+
+    async def exercise() -> None:
+        manager = KnowledgeCrawlerManager()
+        daemon_started = asyncio.Event()
+        cleanup_started = asyncio.Event()
+        finish_cleanup = asyncio.Event()
+        single_started = asyncio.Event()
+        finish_single = asyncio.Event()
+
+        async def daemon() -> None:
+            daemon_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleanup_started.set()
+                await finish_cleanup.wait()
+                manager.progress_message = "Old daemon cleanup"
+                manager.queue_size = 0
+
+        async def crawl(source_id: int, _db: Session, max_depth: int, max_pages: int) -> dict[str, str]:
+            manager.progress_message = "Single crawl running"
+            manager.queue_size = 3
+            single_started.set()
+            await finish_single.wait()
+            return {"status": "success"}
+
+        monkeypatch.setattr(manager, "run_continuous_daemon", daemon)
+        monkeypatch.setattr(manager, "_execute_crawl", crawl)
+        assert manager.start_continuous()["status"] == "started"
+        await daemon_started.wait()
+        assert manager.start_single_crawl(1)["status"] == "started"
+        handoff = manager._background_task
+        assert handoff is not None
+        if stop_during_handoff:
+            assert manager.stop_crawl()["status"] == "stopped"
+        await cleanup_started.wait()
+
+        if stop_during_handoff:
+            await asyncio.sleep(0)
+        else:
+            await asyncio.sleep(5.1)
+        assert not single_started.is_set()
+        assert manager.is_running
+        assert manager.start_continuous()["status"] == "busy"
+
+        finish_cleanup.set()
+        if stop_during_handoff:
+            await asyncio.wait_for(handoff, 2)
+            assert not single_started.is_set()
+            assert manager.progress_message == "Crawler stopped."
+        else:
+            await asyncio.wait_for(single_started.wait(), 2)
+            assert manager.progress_message == "Single crawl running"
+            assert manager.queue_size == 3
+            finish_single.set()
+            await asyncio.wait_for(handoff, 2)
+        assert not manager.is_running
+
+    asyncio.run(exercise())
+
+
 def test_stopping_crawler_before_task_starts_clears_busy_state() -> None:
     async def exercise() -> None:
         manager = KnowledgeCrawlerManager()
@@ -236,4 +304,30 @@ def test_partial_crawl_reports_failure_without_marking_source_fresh(
     result = asyncio.run(manager._execute_crawl(source.id, db, max_depth=1, max_pages=5))
     assert result["status"] == "partial"
     assert result["failed_pages"] == 1
+    assert db.get(KnowledgeSource, source.id).last_crawled_at is None
+
+
+def test_truncated_github_tree_reports_error(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import knowledge_crawler
+
+    source = KnowledgeSource(name="Docs", source_type="github", url="https://github.com/owner/repo", is_active=True)
+    db.add(source)
+    db.commit()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/repos/owner/repo":
+            return httpx.Response(200, json={"default_branch": "main"})
+        if request.url.path == "/repos/owner/repo/branches/main":
+            return httpx.Response(200, json={"commit": {"sha": "abc123"}})
+        return httpx.Response(200, json={"truncated": True, "tree": [{"path": "partial.md"}]})
+
+    client_type = httpx.AsyncClient
+    transport = httpx.MockTransport(handle)
+    monkeypatch.setattr(
+        knowledge_crawler.httpx, "AsyncClient", lambda **kwargs: client_type(transport=transport, **kwargs)
+    )
+    manager = KnowledgeCrawlerManager()
+    result = asyncio.run(manager._execute_crawl(source.id, db, max_depth=1, max_pages=5))
+    assert result["status"] == "error"
+    assert "truncated" in result["message"]
     assert db.get(KnowledgeSource, source.id).last_crawled_at is None

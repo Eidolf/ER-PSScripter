@@ -6,9 +6,10 @@
 - Source: `origin/feat/knowledge-crawler-and-graph`,
   `1354fba9fbc607457076809ff5ec59704184f895`.
 - Common ancestor: `ff60fa27dd65ba33ca7e34054f08d4782929d8af`.
-- [PR #1](https://github.com/Eidolf/ER-PSScripter/pull/1) is open and targets
-  `main`; its head matched the inspected remote branch. The PR description,
-  commit history, file changes and inline review comments were examined.
+- [PR #1](https://github.com/Eidolf/ER-PSScripter/pull/1) targeted `main`;
+  its head matched the inspected remote branch. The PR description, commit
+  history, file changes and inline review comments were examined. It was
+  subsequently closed without merging after selective consolidation.
 - Despite its additional features, the source branch's head is dated
   2026-11-13; the target head is dated 2026-11-29. No branch was merged.
 
@@ -55,6 +56,8 @@ assignments describe the compared revisions, not the consolidated result.
 - The PR's early return could miss equal-trust metadata updates; tests now
   exercise this regression. Cancellation could also leave or clear the wrong
   busy state; immediate stop and daemon-to-single-crawl handoff are covered.
+  The handoff waits for daemon cleanup without a timeout, including when a stop
+  is requested before the new task starts.
 - No migration conflict or additional Alembic head was found.
 
 ## New tests and verification
@@ -65,8 +68,10 @@ assignments describe the compared revisions, not the consolidated result.
   crawl rejection and reactivation; running-crawler guard; upsert metadata;
   technical retrieval and tentative join context; graph edge details; crawler
   handoff and immediate-stop race; GitHub default/slash-branch resolution; and
-  partial-crawl failure reporting. The benchmark test also checks consolidated
-  entity retrieval separately from the reconstructed baseline.
+  partial-crawl and truncated-tree failure reporting. Delayed daemon cleanup
+  and stopping during handoff have dedicated regression tests. The benchmark
+  test also checks consolidated entity retrieval separately from the
+  reconstructed baseline.
 - Full backend suite: **39 passed**, including the PostgreSQL/pgvector test.
   Root release-version suite: **7 passed**. Tests used a disposable PostgreSQL
   database and a disposable backend image with PowerShell; no production data.
@@ -88,9 +93,11 @@ assignments describe the compared revisions, not the consolidated result.
 
 ## Release and remaining limits
 
-- The consolidated working tree is intended as a local release candidate; no
-  release, tag, push or deployment is implied.
-- The private project profile and affected knowledge views were not updated:
-  access and explicit approval were not established.
+- Stable [v2026.11.1](https://github.com/Eidolf/ER-PSScripter/releases/tag/v2026.11.1)
+  was published from the consolidated code. The release workflow successfully
+  pushed backend and frontend images; deployment to a running instance was not
+  verified. The subsequent crawler handoff fix is newer than this stable tag.
+- The private knowledge-base project profile and affected views are maintained
+  separately, with the owner's explicit approval.
 - Retain complete database backups before any deployment or migration. The
   application backup does not include all knowledge and snippet-version data.

@@ -115,6 +115,7 @@ class KnowledgeCrawlerManager:
         self.recent_logs: list[str] = []
         self._stop_requested: bool = False
         self._background_task: asyncio.Task[None] | None = None
+        self._handoff_pending: bool = False
 
     def _log(self, message: str) -> None:
         """Add entry to recent in-memory activity logs."""
@@ -164,7 +165,7 @@ class KnowledgeCrawlerManager:
             self._stop_requested = True
             self.continuous_mode = False
             # Cancel active background task if running so it aborts sleep/httpx immediately
-            if self._background_task and not self._background_task.done():
+            if self._background_task and not self._background_task.done() and not self._handoff_pending:
                 self._background_task.cancel()
             self.progress_message = "Crawler stopped."
             self.current_url = None
@@ -291,26 +292,35 @@ class KnowledgeCrawlerManager:
         self.is_running = True
         self.continuous_mode = False
         self._stop_requested = False
-        self.max_pages = max_pages
-        self.progress_message = "Starting on-demand crawl..."
+        self._handoff_pending = prev_daemon_task is not None
+        self.progress_message = "Waiting for crawler to stop..." if prev_daemon_task else "Starting on-demand crawl..."
         self._log(f"Requested single-source crawl for source ID {source_id} (limit: {max_pages} pages)...")
 
         async def _runner() -> None:
-            db: Session = SessionLocal()
             try:
                 if prev_daemon_task:
-                    # Wait for cancelled daemon to complete without shielding so runner cancellation propagates
-                    await asyncio.wait({prev_daemon_task}, timeout=5.0)
-                    # Only clear stop flag if handoff completed without stop request being raised
-                    if not self._stop_requested:
-                        self._stop_requested = False
+                    await asyncio.wait({prev_daemon_task})
+                    if not prev_daemon_task.cancelled():
+                        error = prev_daemon_task.exception()
+                        if error is not None:
+                            logger.error(
+                                "Previous crawler failed during handoff",
+                                exc_info=(type(error), error, error.__traceback__),
+                            )
+                self._handoff_pending = False
 
                 if self._stop_requested:
                     self.progress_message = "Crawler stopped."
                     self._log("Crawl aborted prior to start due to stop request.")
                     return
 
-                await self._execute_crawl(source_id, db, max_depth=max_depth, max_pages=max_pages)
+                self.max_pages = max_pages
+                self.progress_message = "Starting on-demand crawl..."
+                db: Session = SessionLocal()
+                try:
+                    await self._execute_crawl(source_id, db, max_depth=max_depth, max_pages=max_pages)
+                finally:
+                    db.close()
             except asyncio.CancelledError:
                 self.progress_message = "Crawler stopped."
                 self._log("Single crawl cancelled.")
@@ -319,7 +329,7 @@ class KnowledgeCrawlerManager:
                 self.progress_message = f"Error: {e}"
                 self._log(f"Error during crawl: {e}")
             finally:
-                db.close()
+                self._handoff_pending = False
                 self.is_running = False
                 self.current_source_id = None
                 self.current_source_name = None
