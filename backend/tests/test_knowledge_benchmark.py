@@ -24,6 +24,7 @@ def test_replay_measures_legacy_validation_and_reviewed_learning() -> None:
     assert report["current"]["false_positive"] == 0
     assert report["current"]["unknown_cases"] == 1
     assert not report["historical_retrieval"]["baseline_entity_found"]
+    assert report["historical_retrieval"]["current_entity_found"]
     assert report["historical_retrieval"]["current_reviewed_fact_found"]
     for case in report["cases"]:
         assert case["learning"] == {

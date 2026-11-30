@@ -1,7 +1,7 @@
 import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class KnowledgeEntityBase(BaseModel):
@@ -79,6 +79,23 @@ class KnowledgeSourceBase(BaseModel):
 
 class KnowledgeSourceCreate(KnowledgeSourceBase):
     pass
+
+
+class KnowledgeSourceUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1)
+    source_type: str | None = Field(default=None, min_length=1)
+    url: str | None = None
+    trust_level: float | None = Field(default=None, ge=0, le=1)
+    is_active: bool | None = None
+    auto_refresh: bool | None = None
+    refresh_frequency_hours: int | None = Field(default=None, gt=0)
+
+    @field_validator("name", "source_type", "trust_level", "is_active", "auto_refresh", "refresh_frequency_hours")
+    @classmethod
+    def reject_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("Field cannot be explicitly null")
+        return value
 
 
 class KnowledgeSourceResponse(KnowledgeSourceBase):

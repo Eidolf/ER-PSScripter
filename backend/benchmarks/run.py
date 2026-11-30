@@ -4,6 +4,7 @@ import hashlib
 import importlib.metadata
 import json
 import platform
+import re
 import shutil
 import subprocess
 from collections import Counter
@@ -12,7 +13,7 @@ from typing import Any, Literal
 from unittest.mock import AsyncMock, patch
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, or_
 from sqlalchemy.orm import Session
 
 from app.api.v1.endpoints.knowledge import create_knowledge_fact, review_knowledge_fact
@@ -233,6 +234,34 @@ def run_replay(dataset: Dataset) -> dict[str, Any]:
     }
 
 
+def baseline_entity_names(db: Session, prompt: str, limit: int = 8) -> list[str]:
+    """Reconstruct the pre-consolidation hybrid lexical path with embeddings disabled."""
+    results: dict[int, tuple[str, float]] = {}
+    tokens = set(re.findall(r"\b[A-Za-z]+-[A-Za-z0-9]+\b|\b[A-Za-z0-9_.]+\b", prompt))
+    for token in tokens:
+        if "-" in token or "." in token:
+            matches = db.query(KnowledgeEntity).filter(
+                KnowledgeEntity.canonical_name.ilike(token), KnowledgeEntity.trust_level >= 0.5
+            ).all()
+            for entity in matches:
+                results[int(entity.id)] = (str(entity.canonical_name), float(entity.trust_level))
+    words = [
+        word for word in re.findall(r"\w{3,}", prompt)
+        if word.lower() not in {"the", "and", "for", "with", "script", "powershell"}
+    ]
+    for word in words[:5]:
+        matches = db.query(KnowledgeEntity).filter(
+            or_(
+                KnowledgeEntity.canonical_name.ilike(f"%{word}%"),
+                KnowledgeEntity.description.ilike(f"%{word}%"),
+            ),
+            KnowledgeEntity.trust_level >= 0.5,
+        ).limit(limit).all()
+        for entity in matches:
+            results.setdefault(int(entity.id), (str(entity.canonical_name), 0.7 * float(entity.trust_level)))
+    return [name for name, _ in sorted(results.values(), key=lambda item: item[1], reverse=True)[:limit]]
+
+
 def run_historical_retrieval(case: dict[str, str]) -> dict[str, Any]:
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
@@ -251,14 +280,16 @@ def run_historical_retrieval(case: dict[str, str]) -> dict[str, Any]:
         review_knowledge_fact(fact.id, KnowledgeFactReview(status="reviewed", note="Benchmark fixture"), db, owner)
         service = KnowledgeRetrievalService()
         with patch.object(embedding_service, "generate_embedding", new=AsyncMock(return_value=None)):
-            legacy = asyncio.run(service.retrieve_knowledge_for_prompt(db, case["prompt"]))
+            current_entities = asyncio.run(service.retrieve_knowledge_for_prompt(db, case["prompt"]))
+        baseline = baseline_entity_names(db, case["prompt"])
         reviewed, conflicts = service.retrieve_reviewed_facts(db, case["prompt"], owner.id)
         result = {
             "id": case["id"],
             "origin": case["origin"],
             "historical_evidence": case["historical_evidence"],
             "embedding_mode": "disabled for both arms",
-            "baseline_entity_found": any(item.entity.canonical_name == case["entity"] for item in legacy),
+            "baseline_entity_found": case["entity"] in baseline,
+            "current_entity_found": any(item.entity.canonical_name == case["entity"] for item in current_entities),
             "current_reviewed_fact_found": any(item.id == fact.id for item in reviewed),
             "conflicts": conflicts,
         }

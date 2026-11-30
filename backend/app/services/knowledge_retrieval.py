@@ -13,6 +13,12 @@ logger = logging.getLogger(__name__)
 
 
 class KnowledgeRetrievalService:
+    @staticmethod
+    def _required_fact_id(value: int | None) -> int:
+        if value is None:
+            raise ValueError("Retrieved knowledge fact has no persisted identifier")
+        return value
+
     def retrieve_reviewed_facts(
         self,
         db: Session,
@@ -63,22 +69,24 @@ class KnowledgeRetrievalService:
                 and fact.value_type != "unknown"
                 and fact.cardinality != "unknown"
             ):
-                key = (int(fact.entity_id), str(fact.parameter_name).lower())
+                key = (self._required_fact_id(fact.entity_id), str(fact.parameter_name).lower())
                 groups.setdefault(key, set()).add((str(fact.value_type), str(fact.cardinality)))
         conflicts = {key for key, values in groups.items() if len(values) > 1}
         candidates = [
             (fact, score)
             for fact, score in candidates
-            if (int(fact.entity_id), str(fact.parameter_name or "").lower()) not in conflicts
+            if (self._required_fact_id(fact.entity_id), str(fact.parameter_name or "").lower()) not in conflicts
         ]
-        candidates.sort(key=lambda item: (-item[1], -(item[0].project_id is not None), int(item[0].id)))
+        candidates.sort(
+            key=lambda item: (-item[1], -(item[0].project_id is not None), self._required_fact_id(item[0].id))
+        )
         return [fact for fact, _ in candidates[:limit]], len(conflicts)
 
     @staticmethod
     def extract_powershell_tokens(query: str) -> list[str]:
         # Extract potential cmdlet-like words (Verb-Noun) or module names
         tokens = re.findall(r"\b[A-Za-z]+-[A-Za-z0-9]+\b|\b[A-Za-z0-9_.]+\b", query)
-        return list(set(tokens))
+        return list(dict.fromkeys(tokens))
 
     async def retrieve_knowledge_for_prompt(
         self, db: Session, prompt: str, limit: int = 8, min_trust: float = 0.5
@@ -88,29 +96,45 @@ class KnowledgeRetrievalService:
         # 1. Exact & Token/Cmdlet Matching (High confidence)
         tokens = self.extract_powershell_tokens(prompt)
         for token in tokens:
-            if "-" in token or "." in token:
+            if "-" in token or "." in token or re.search(r"[a-z][A-Z]", token):
                 matches = (
                     db.query(KnowledgeEntity)
-                    .filter(KnowledgeEntity.canonical_name.ilike(token), KnowledgeEntity.trust_level >= min_trust)
+                    .filter(
+                        or_(
+                            KnowledgeEntity.canonical_name.ilike(token),
+                            KnowledgeEntity.canonical_name.ilike(f"{token}%"),
+                        ),
+                        KnowledgeEntity.trust_level >= min_trust,
+                    )
+                    .limit(limit)
                     .all()
                 )
                 for m in matches:
                     m_id = int(m.id)  # type: ignore[arg-type]
                     m_trust = float(m.trust_level)  # type: ignore[arg-type]
-                    relevance = 1.0 * m_trust
+                    exact = str(m.canonical_name).lower() == token.lower()
+                    relevance = (1.0 if exact else 0.85) * m_trust
+                    if m_id in results and results[m_id].relevance_score >= relevance:
+                        continue
                     results[m_id] = KnowledgeSearchResult(
                         entity=KnowledgeEntityResponse.model_validate(m),
                         relevance_score=relevance,
-                        matched_by="exact",
+                        matched_by="exact" if exact else "prefix",
                     )
 
         # 2. Keyword Search across canonical name & description
-        words = [
+        stopwords = {
+            "the", "and", "for", "with", "script", "powershell", "this", "that", "from",
+            "der", "die", "das", "und", "für", "mit", "skript", "nach", "von", "eine",
+            "einer", "eines", "einem", "einen", "erweitere", "mein", "bisheriges", "bitte",
+            "erstelle", "zeige", "kannst", "frage", "aktuell", "diese", "dieses",
+        }
+        words = list(dict.fromkeys(
             w
             for w in re.findall(r"\w{3,}", prompt)
-            if w.lower() not in {"the", "and", "for", "with", "script", "powershell"}
-        ]
-        for word in words[:5]:
+            if w.lower() not in stopwords
+        ))
+        for word in words[:15]:
             matches = (
                 db.query(KnowledgeEntity)
                 .filter(

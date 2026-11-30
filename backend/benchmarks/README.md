@@ -16,9 +16,11 @@ never calls an LLM or sends data over the network.
   `403de0f547412a5a1b8a98ac29edbd81221828d7`, which discusses technical-term
   matching and mentions `DeviceTvmSoftwareVulnerabilities`. That commit belongs
   to another branch, not the current baseline. The particular prompt and data
-  are reconstructed. With embeddings deliberately disabled, the replay compares
-  the legacy hybrid retrieval path with reviewed-fact retrieval; the arms return
-  different object types and the fixture does not establish general recall.
+  are reconstructed. With embeddings deliberately disabled, the replay
+  reconstructs the pre-consolidation lexical path and compares it with the
+  consolidated entity and reviewed-fact retrieval paths. These return different
+  object types and the fixture does not establish general recall. The baseline
+  is an in-harness reconstruction, not a historical application checkout.
 - The replay has six cases: two reconstructed type errors, one reconstructed
   mapping error, two clean controls and one unresolved dynamic expression.
   They are narrow and not representative of a production workload. The mapping

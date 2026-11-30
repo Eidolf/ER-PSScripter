@@ -85,6 +85,13 @@ project, product, version and module scope. Semantic validation is limited and
 does not guarantee correctness. The application backup does not include knowledge
 or snippet versions: use a complete database backup before migrations or rollback.
 
+The Knowledge Explorer includes an interactive relationship graph with category
+filters and multiple layouts. Some schema-join edges are inferred from shared
+column names and must be verified against documentation. Removing a knowledge
+source deactivates it rather than deleting it: its identity, URL, entities,
+relations, private facts and review history remain available. Inactive sources
+can be reactivated and are not crawled. Stop the crawler before deactivation.
+
 ## Deployment
 
 ### Quick Deployment (Portainer / Docker Compose)

@@ -111,6 +111,12 @@ class AIService:
 
         if knowledge_results:
             prompt += "--- AUTHORITATIVE POWERSHELL KNOWLEDGE (SOURCE OF TRUTH) ---\n"
+            prompt += (
+                "For KQL and API schemas, use documented columns and properties; if the available schema "
+                "is insufficient, flag uncertainty rather than inventing fields. Validate join keys and "
+                "relationships against authoritative documentation. In PowerShell here-strings, avoid "
+                "unescaped $left and $right, or use single-quoted here-strings.\n"
+            )
             for kr in knowledge_results:
                 e = kr.entity
                 prompt += f"### Concept/Cmdlet: {e.canonical_name} (Category: {e.category}, Trust: {e.trust_level})\n"
@@ -120,6 +126,9 @@ class AIService:
                     prompt += f"Description: {e.description}\n"
                 if e.structured_details:
                     prompt += f"Technical Specs: {e.structured_details}\n"
+                for rel in e.outgoing_relations + e.incoming_relations:
+                    if rel.relation_type == "joins_with" and rel.description:
+                        prompt += f"Possible schema relationship (confidence {rel.confidence}): {rel.description}\n"
                 prompt += "\n"
             prompt += "--- END AUTHORITATIVE KNOWLEDGE ---\n\n"
 

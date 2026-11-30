@@ -51,7 +51,7 @@ class KnowledgeService:
             db.refresh(source)
         return source
 
-    def upsert_entity(self, db: Session, entity_in: KnowledgeEntityCreate) -> KnowledgeEntity:
+    def upsert_entity(self, db: Session, entity_in: KnowledgeEntityCreate) -> tuple[KnowledgeEntity, str]:
         content_hash = self.compute_content_hash(entity_in.canonical_name, entity_in.structured_details)
 
         # Check for existing canonical entity in the same category
@@ -68,6 +68,11 @@ class KnowledgeService:
             # Merging strategy: Official Microsoft sources take precedence. Higher trust updates details.
             existing_trust = float(existing.trust_level) if existing.trust_level is not None else 0.0
             existing_conf = float(existing.confidence_score) if existing.confidence_score is not None else 0.0
+            before = (
+                existing.description, existing.source_url, existing.source_type, existing.trust_level,
+                existing.confidence_score, existing.ps_edition, existing.min_ps_version, existing.module_name,
+                dict(existing.structured_details or {}), set(existing.tags or []),
+            )
             if entity_in.trust_level >= existing_trust:
                 existing.description = entity_in.description or existing.description
                 existing.source_url = entity_in.source_url or existing.source_url
@@ -87,12 +92,21 @@ class KnowledgeService:
             current_tags = set(existing.tags or [])
             current_tags.update(entity_in.tags or [])
             existing.tags = list(current_tags)
-            existing.content_hash = content_hash
+            after = (
+                existing.description, existing.source_url, existing.source_type, existing.trust_level,
+                existing.confidence_score, existing.ps_edition, existing.min_ps_version, existing.module_name,
+                dict(existing.structured_details or {}), set(existing.tags or []),
+            )
+            if before == after:
+                return existing, "unchanged"
+            existing.content_hash = self.compute_content_hash(
+                str(existing.canonical_name), dict(existing.structured_details or {})
+            )
             existing.date_updated = datetime.datetime.utcnow()
 
             db.commit()
             db.refresh(existing)
-            return existing
+            return existing, "updated"
 
         new_entity = KnowledgeEntity(
             canonical_name=entity_in.canonical_name,
@@ -113,7 +127,7 @@ class KnowledgeService:
         db.add(new_entity)
         db.commit()
         db.refresh(new_entity)
-        return new_entity
+        return new_entity, "created"
 
     def add_relation(self, db: Session, relation_in: KnowledgeRelationCreate) -> KnowledgeRelation:
         existing = (
@@ -217,6 +231,7 @@ class KnowledgeService:
                             "target": r.to_entity_id,
                             "relation": r.relation_type,
                             "confidence": r.confidence,
+                            "description": r.description,
                         }
                     )
 
@@ -239,6 +254,7 @@ class KnowledgeService:
                             "target": r.to_entity_id,
                             "relation": r.relation_type,
                             "confidence": r.confidence,
+                            "description": r.description,
                         }
                     )
         else:
@@ -252,6 +268,7 @@ class KnowledgeService:
                         "target": r.to_entity_id,
                         "relation": r.relation_type,
                         "confidence": r.confidence,
+                        "description": r.description,
                     }
                 )
                 for ent_id in (r.from_entity_id, r.to_entity_id):

@@ -22,6 +22,7 @@ from app.schemas.knowledge import (
     KnowledgeSearchResult,
     KnowledgeSourceCreate,
     KnowledgeSourceResponse,
+    KnowledgeSourceUpdate,
     RepositoryHealthMetrics,
 )
 from app.services.knowledge_retrieval import knowledge_retrieval_service
@@ -77,6 +78,8 @@ def list_knowledge_facts(
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
     """List only the caller's facts."""
+    if current_user.id is None:
+        raise HTTPException(status_code=401, detail="Authenticated user has no identifier")
     query = knowledge_service.visible_facts_query(db, int(current_user.id))
     if entity_id is not None:
         query = query.filter(KnowledgeFact.entity_id == entity_id)
@@ -91,6 +94,8 @@ def review_knowledge_fact(
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
     """Record an explicit, owner-only review; this does not execute referenced tests."""
+    if current_user.id is None:
+        raise HTTPException(status_code=401, detail="Authenticated user has no identifier")
     fact = knowledge_service.visible_facts_query(db, int(current_user.id)).filter(KnowledgeFact.id == fact_id).first()
     if not fact:
         raise HTTPException(status_code=404, detail="Knowledge fact not found")
@@ -173,7 +178,8 @@ def create_knowledge_entity(
     db: Session = Depends(deps.get_db),
 ) -> Any:
     """Create or merge a PowerShell knowledge entity."""
-    return knowledge_service.upsert_entity(db, entity_in)
+    entity, _ = knowledge_service.upsert_entity(db, entity_in)
+    return entity
 
 
 @router.get("/graph", response_model=dict[str, Any])
@@ -246,6 +252,54 @@ def create_knowledge_source(
     )
 
 
+@router.put("/sources/{source_id}", response_model=KnowledgeSourceResponse)
+def update_knowledge_source(
+    source_id: int,
+    source_in: KnowledgeSourceUpdate,
+    db: Session = Depends(deps.get_db),
+) -> Any:
+    source = db.query(KnowledgeSource).filter(KnowledgeSource.id == source_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail="Knowledge source not found")
+    values = source_in.model_dump(exclude_unset=True)
+    if values.get("is_active") is False:
+        from app.services.knowledge_crawler import crawler_manager
+
+        if crawler_manager.is_running:
+            raise HTTPException(status_code=409, detail="Stop the crawler before deactivating a source")
+        values["auto_refresh"] = False
+    if "name" in values:
+        conflict = db.query(KnowledgeSource).filter(
+            KnowledgeSource.name == values["name"], KnowledgeSource.id != source_id
+        ).first()
+        if conflict:
+            raise HTTPException(status_code=409, detail="Knowledge source name already exists")
+    for field, value in values.items():
+        setattr(source, field, value)
+    db.commit()
+    db.refresh(source)
+    count = db.query(KnowledgeEntity).filter(KnowledgeEntity.source_id == source.id).count()
+    return KnowledgeSourceResponse.model_validate(source).model_copy(update={"entity_count": count})
+
+
+@router.delete("/sources/{source_id}", response_model=KnowledgeSourceResponse)
+def archive_knowledge_source(source_id: int, db: Session = Depends(deps.get_db)) -> Any:
+    """Deactivate a source while retaining its provenance and all derived knowledge."""
+    from app.services.knowledge_crawler import crawler_manager
+
+    source = db.query(KnowledgeSource).filter(KnowledgeSource.id == source_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail="Knowledge source not found")
+    if crawler_manager.is_running:
+        raise HTTPException(status_code=409, detail="Stop the crawler before deactivating a source")
+    source.is_active = False
+    source.auto_refresh = False
+    db.commit()
+    db.refresh(source)
+    count = db.query(KnowledgeEntity).filter(KnowledgeEntity.source_id == source.id).count()
+    return KnowledgeSourceResponse.model_validate(source).model_copy(update={"entity_count": count})
+
+
 @router.get("/search", response_model=list[KnowledgeSearchResult])
 async def search_knowledge(
     q: str = Query(..., min_length=2),
@@ -269,7 +323,7 @@ def trigger_seed(db: Session = Depends(deps.get_db)) -> Any:
 
 
 @router.get("/crawler/status", response_model=dict[str, Any])
-def get_crawler_status() -> Any:
+async def get_crawler_status() -> Any:
     """Return live status of the documentation crawler."""
     from app.services.knowledge_crawler import crawler_manager
 
@@ -277,18 +331,22 @@ def get_crawler_status() -> Any:
 
 
 @router.post("/sources/{source_id}/crawl", response_model=dict[str, Any])
-def trigger_source_crawl(
+async def trigger_source_crawl(
     source_id: int,
+    db: Session = Depends(deps.get_db),
 ) -> Any:
     """Trigger an on-demand crawl on a specific knowledge source in the background."""
     from app.services.knowledge_crawler import crawler_manager
 
+    source = db.query(KnowledgeSource).filter(KnowledgeSource.id == source_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail="Knowledge source not found")
+    if not source.is_active:
+        raise HTTPException(status_code=409, detail="Knowledge source is inactive")
     return crawler_manager.start_single_crawl(source_id)
 
-
-
 @router.post("/crawler/start-continuous", response_model=dict[str, Any])
-def start_continuous_crawl() -> Any:
+async def start_continuous_crawl() -> Any:
     """Start continuous 24/7 background ingestion of all active knowledge sources."""
     from app.services.knowledge_crawler import crawler_manager
 
@@ -296,7 +354,7 @@ def start_continuous_crawl() -> Any:
 
 
 @router.post("/crawler/stop", response_model=dict[str, Any])
-def stop_active_crawl() -> Any:
+async def stop_active_crawl() -> Any:
     """Stop/cancel any currently running documentation crawl."""
     from app.services.knowledge_crawler import crawler_manager
 
