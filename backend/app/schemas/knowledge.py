@@ -164,7 +164,7 @@ class KnowledgeFactReview(BaseModel):
 
 class KnowledgeFactResponse(BaseModel):
     id: int
-    entity_id: int
+    entity_id: int | None
     owner_id: int
     project_id: int | None
     parameter_name: str | None

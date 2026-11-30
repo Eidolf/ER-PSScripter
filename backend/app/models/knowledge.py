@@ -107,7 +107,7 @@ class KnowledgeFact(Base):
     __tablename__ = "knowledgefact"
 
     id = Column(Integer, primary_key=True, index=True)
-    entity_id = Column(Integer, ForeignKey("knowledgeentity.id", ondelete="CASCADE"), nullable=False, index=True)
+    entity_id = Column(Integer, ForeignKey("knowledgeentity.id", ondelete="CASCADE"), nullable=True, index=True)
     owner_id = Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)
     project_id = Column(Integer, ForeignKey("project.id", ondelete="CASCADE"), nullable=True, index=True)
     parameter_name = Column(String, nullable=True)
@@ -127,4 +127,19 @@ class KnowledgeFact(Base):
     reviewed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow, nullable=False)
-    entity: Mapped["KnowledgeEntity"] = relationship("KnowledgeEntity")
+    entity: Mapped[Optional["KnowledgeEntity"]] = relationship("KnowledgeEntity")
+
+
+class GenerationFeedback(Base):
+    __tablename__ = "generationfeedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    generation_id = Column(String(36), nullable=False, unique=True)
+    owner_id = Column(Integer, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id = Column(Integer, ForeignKey("project.id", ondelete="CASCADE"), nullable=True)
+    candidate_id = Column(Integer, ForeignKey("knowledgefact.id", ondelete="SET NULL"), nullable=True, unique=True)
+    outcome = Column(String, nullable=False)
+    category = Column(String, nullable=True)
+    reason = Column(Text, nullable=True)
+    diff = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { getSnippets, createSnippet } from '../api/snippets';
 import type { Snippet } from '../api/snippets';
 import { generateScript } from '../api/generator';
-import type { SemanticValidation } from '../api/generator';
+import type { GenerationContext, SemanticValidation } from '../api/generator';
 import SemanticValidationNotice from '../components/SemanticValidationNotice';
 import { getProjects } from '../api/projects';
 import type { Project } from '../api/projects';
@@ -19,6 +19,7 @@ export default function Generator() {
     const [selectedSnippetIds, setSelectedSnippetIds] = useState<number[]>([]);
     const [prompt, setPrompt] = useState('');
     const [generatedCode, setGeneratedCode] = useState('');
+    const [generationContext, setGenerationContext] = useState<GenerationContext | null>(null);
     const [tokenUsage, setTokenUsage] = useState<{ prompt_tokens: number; completion_tokens: number; total_tokens: number } | null>(null);
     const [ragInfo, setRagInfo] = useState<{ count: number; snippets: string[] } | null>(null);
     const [semanticValidation, setSemanticValidation] = useState<SemanticValidation>();
@@ -190,6 +191,7 @@ export default function Generator() {
         }
         setGenerating(true);
         setGeneratedCode(''); // Clear previous
+        setGenerationContext(null);
         setTokenUsage(null);
         setSemanticValidation(undefined);
         setKnowledgeConflicts(0);
@@ -203,6 +205,12 @@ export default function Generator() {
                 module_name: moduleScope.trim() || undefined,
             });
             setGeneratedCode(response.content);
+            setGenerationContext({
+                generationId: response.generation_id,
+                generationProof: response.generation_proof,
+                generatedCode: response.content,
+                projectId: projectScope ? Number(projectScope) : undefined,
+            });
             setSemanticValidation(response.rag_info?.validation?.semantics);
             setKnowledgeConflicts(response.rag_info?.knowledge_conflicts ?? 0);
 
@@ -471,7 +479,7 @@ export default function Generator() {
                                         Save to Library
                                     </button>
                                     <button
-                                        onClick={() => navigate('/editor', { state: { code: generatedCode } })}
+                                        onClick={() => navigate('/editor', { state: { code: generatedCode, generationContext } })}
                                         className="text-xs bg-purple-600 hover:bg-purple-700 text-white px-3 py-1 rounded transition flex items-center gap-1"
                                     >
                                         <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">

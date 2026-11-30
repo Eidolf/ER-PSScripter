@@ -6,7 +6,8 @@ import { DiffEditor } from '@monaco-editor/react';
 import { getSnippet, updateSnippet, createSnippet, getSnippetVersions, deleteSnippetVersion } from '../api/snippets';
 import type { Snippet, SnippetVersion } from '../api/snippets';
 import { generateScript } from '../api/generator';
-import type { SemanticValidation } from '../api/generator';
+import type { GenerationContext, SemanticValidation } from '../api/generator';
+import GenerationFeedback from '../components/GenerationFeedback';
 import SemanticValidationNotice from '../components/SemanticValidationNotice';
 import SaveSnippetModal from '../components/SaveSnippetModal';
 import AiEditModal from '../components/AiEditModal';
@@ -130,6 +131,7 @@ Write-Output "Current date is: $date"
 `);
     const [showTerminal, setShowTerminal] = useState(false);
     const [scriptToRun, setScriptToRun] = useState<string | undefined>(undefined);
+    const [generationContext, setGenerationContext] = useState<GenerationContext | null>(null);
 
     // Snippet State
     const [currentSnippet, setCurrentSnippet] = useState<Snippet | null>(null);
@@ -144,11 +146,12 @@ Write-Output "Current date is: $date"
     const [isDiffMode, setIsDiffMode] = useState(false);
 
     useEffect(() => {
+        const state = location.state as { code?: string; generationContext?: GenerationContext | null } | null;
+        setGenerationContext(state?.generationContext ?? null);
         if (snippetId) {
             loadSnippet(parseInt(snippetId));
         } else {
             // Check for passed state (e.g. from Generator)
-            const state = location.state as { code?: string } | null;
             if (state?.code) {
                 setCode(state.code);
             }
@@ -207,6 +210,7 @@ Write-Output "Current date is: $date"
         setLoadedVersionId(null);
         setCompareVersionId(null);
         setIsDiffMode(false);
+        setGenerationContext(null);
         navigate('/editor');
     };
 
@@ -256,7 +260,7 @@ Write-Output "Current date is: $date"
                 setLoadedVersionId(fetchedVersions[0].id);
             }
             
-            navigate(`/editor?id=${snippet.id}`);
+            navigate(`/editor?id=${snippet.id}`, { state: { generationContext } });
             alert("Snippet created!");
         }).catch(err => {
             console.error("Failed to create snippet", err);
@@ -286,6 +290,11 @@ Write-Output "Current date is: $date"
                 snippet_ids: []
             });
             setCode(response.content);
+            setGenerationContext({
+                generationId: response.generation_id,
+                generationProof: response.generation_proof,
+                generatedCode: response.content,
+            });
             if (response.rag_info?.validation?.semantics) {
                 setSemanticValidation({ code: response.content, report: response.rag_info.validation.semantics });
             }
@@ -454,6 +463,10 @@ Write-Output "Current date is: $date"
                                         height="100%"
                                         original={compareCode}
                                         modified={code}
+                                        onMount={editor => {
+                                            const modified = editor.getModifiedEditor();
+                                            modified.onDidChangeModelContent(() => setCode(modified.getValue()));
+                                        }}
                                         language="powershell"
                                         theme="vs-dark"
                                         options={{
@@ -496,6 +509,7 @@ Write-Output "Current date is: $date"
                     </div>
 
                     {semanticValidation?.code === code && <SemanticValidationNotice report={semanticValidation.report} />}
+                    {generationContext && <GenerationFeedback key={generationContext.generationId} context={generationContext} code={code} />}
                     {showTerminal && (
                         <div className="bg-gray-900 rounded-xl shadow-lg h-2/5 overflow-hidden flex flex-col min-h-[150px]">
                             <div className="flex justify-between items-center px-4 py-2 border-b border-gray-700 bg-gray-800">
@@ -560,6 +574,7 @@ Write-Output "Current date is: $date"
                                         onLoad={(vNode) => {
                                             if (window.confirm(`Load version v${vNode.version} into editor? Unsaved changes will be lost.`)) {
                                                 setCode(vNode.content);
+                                                setGenerationContext(null);
                                                 setLoadedVersionId(vNode.id);
                                             }
                                         }}

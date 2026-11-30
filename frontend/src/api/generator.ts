@@ -30,6 +30,8 @@ export interface GenerateRequest {
 
 export interface GenerateResponse {
     content: string;
+    generation_id: string;
+    generation_proof: string;
     explanation?: string;
     usage?: {
         prompt_tokens: number;
@@ -81,6 +83,32 @@ export interface GenerateResponse {
         validation_message: string;
     };
 }
+
+export interface GenerationContext {
+    generationId: string;
+    generationProof: string;
+    generatedCode: string;
+    projectId?: number;
+}
+
+export type FeedbackCategory = 'hallucination' | 'wrong_property' | 'wrong_type' | 'wrong_api' | 'wrong_ui' | 'wrong_logic' | 'other';
+
+export const submitGenerationFeedback = async (
+    context: GenerationContext,
+    outcome: 'usable' | 'corrected',
+    options?: { category?: FeedbackCategory; reason?: string; correctedCode?: string },
+): Promise<void> => {
+    await client.post('/generator/feedback', {
+        generation_id: context.generationId,
+        generation_proof: context.generationProof,
+        project_id: context.projectId,
+        outcome,
+        category: options?.category,
+        reason: options?.reason,
+        generated_code: options?.correctedCode !== undefined ? context.generatedCode : undefined,
+        corrected_code: options?.correctedCode,
+    });
+};
 
 
 export const generateScript = async (request: GenerateRequest): Promise<GenerateResponse> => {

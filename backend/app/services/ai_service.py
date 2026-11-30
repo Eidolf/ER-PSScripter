@@ -189,10 +189,12 @@ class AIService:
 
     @staticmethod
     def _format_reviewed_facts(facts: list[KnowledgeFact]) -> str:
+        if any(fact.entity is None for fact in facts):
+            raise ValueError("Reviewed facts must have a knowledge entity")
         return json.dumps(
             [
                 {
-                    "entity": fact.entity.canonical_name,
+                    "entity": fact.entity.canonical_name if fact.entity is not None else None,
                     "parameter": fact.parameter_name,
                     "meaning": str(fact.meaning)[:300],
                     "type": fact.value_type,

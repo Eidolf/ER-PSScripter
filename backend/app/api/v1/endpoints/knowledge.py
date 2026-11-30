@@ -102,6 +102,11 @@ def review_knowledge_fact(
     if fact.review_status != "candidate":
         raise HTTPException(status_code=409, detail="Fact has already been reviewed")
     if review.status == "reviewed":
+        if fact.entity_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Feedback must be converted into a separate typed fact before review",
+            )
         if not fact.evidence:
             raise HTTPException(status_code=422, detail="Evidence is required for review")
         if fact.kind in {"correction", "experience"} and not fact.test_reference:
