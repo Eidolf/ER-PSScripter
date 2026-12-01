@@ -67,8 +67,9 @@ class AIService:
             if provider == "local_builtin":
                 # Internal Docker URL for the built-in Ollama service
                 base_url = "http://ollama:11434/v1"
-                model = config.get("LOCAL_BUILTIN_MODEL")
-                if not model:
+                if "LOCAL_BUILTIN_MODEL" in config:
+                    model = config.get("LOCAL_BUILTIN_MODEL") or "llama3"
+                else:
                     model = config.get("OPENAI_MODEL") or "llama3"
                 api_key = "local-builtin"  # Dummy key
             else:

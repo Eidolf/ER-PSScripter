@@ -31,6 +31,9 @@ def test_builtin_local_uses_its_own_model_without_api_key() -> None:
     assert AIService()._init_client({
         "LLM_PROVIDER": "local_builtin", "OPENAI_MODEL": "qwen2.5-coder:3b",
     })[1] == "qwen2.5-coder:3b"
+    assert AIService()._init_client({
+        "LLM_PROVIDER": "local_builtin", "OPENAI_MODEL": "gpt-4o", "LOCAL_BUILTIN_MODEL": "",
+    })[1] == "llama3"
     assert AIService()._init_client({"LLM_PROVIDER": "local_builtin"})[1] == "llama3"
     assert AIService()._init_client({"LLM_PROVIDER": "openai"}) == (None, None)
 
