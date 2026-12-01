@@ -16,11 +16,12 @@ from sqlalchemy.pool import StaticPool
 from app.api import deps
 from app.api.v1.endpoints import generator, knowledge
 from app.db.base import Base
-from app.models.knowledge import GenerationFeedback, KnowledgeFact
+from app.models.knowledge import GenerationFeedback, KnowledgeEntity, KnowledgeFact
 from app.models.project import Project
 from app.models.user import User
 from app.schemas.generator import GenerateRequest, GenerationFeedbackCreate, GenerationFeedbackResponse
-from app.schemas.knowledge import KnowledgeFactResponse, KnowledgeFactReview
+from app.schemas.knowledge import KnowledgeFactCreate, KnowledgeFactResponse, KnowledgeFactReview
+from app.services.ai_service import GenerationError
 from app.services.knowledge_retrieval import KnowledgeRetrievalService
 
 
@@ -125,6 +126,41 @@ def test_usable_and_optional_feedback_without_code(db: Session) -> None:
     ).review_status == "rejected"
 
 
+def test_feedback_correction_requires_review_and_drives_later_retrieval(db: Session) -> None:
+    user = User(email="owner@example.test", is_active=True)
+    other = User(email="other@example.test", is_active=True)
+    entity = KnowledgeEntity(canonical_name="Set-CalendarProcessing", category="cmdlet")
+    db.add_all([user, other, entity])
+    db.commit()
+    reference = uuid4()
+    proof = generator.generation_proof(reference, user.id, None, hashlib.sha256(b"result").hexdigest())
+    feedback = generator.create_generation_feedback(
+        GenerationFeedbackCreate(generation_id=reference, generation_proof=proof, outcome="corrected"), db, user
+    )
+    correction = KnowledgeFactCreate(
+        entity_id=entity.id, parameter_name="ResourceDelegates", kind="correction",
+        meaning="Use recipient identities", value_type="identity", cardinality="many",
+        prior_decision="A boolean was used", test_reference="tests/test_exchange.py::test_delegates",
+        evidence=[{"source": "Microsoft Learn", "reference": "https://example.test/delegates"}],
+    )
+    review = KnowledgeFactReview(status="reviewed", note="Checked", feedback_correction=correction)
+    service = KnowledgeRetrievalService()
+    assert service.retrieve_reviewed_facts(db, "Set-CalendarProcessing ResourceDelegates", user.id)[0] == []
+    with pytest.raises(HTTPException) as exc:
+        knowledge.review_knowledge_fact(feedback.candidate_id, review, db, other)
+    assert exc.value.status_code == 404
+    invalid = review.model_copy(update={"feedback_correction": correction.model_copy(update={"evidence": []})})
+    with pytest.raises(HTTPException) as exc:
+        knowledge.review_knowledge_fact(feedback.candidate_id, invalid, db, user)
+    assert exc.value.status_code == 422
+    fact = knowledge.review_knowledge_fact(feedback.candidate_id, review, db, user)
+    assert fact.evidence[-1]["reference"] == f"/api/v1/generator/feedback/{feedback.id}"
+    assert service.retrieve_reviewed_facts(db, "Set-CalendarProcessing ResourceDelegates", user.id)[0] == [fact]
+    assert service.retrieve_reviewed_facts(db, "Set-CalendarProcessing ResourceDelegates", other.id)[0] == []
+    generator.delete_generation_feedback(feedback.id, db, user)
+    assert service.retrieve_reviewed_facts(db, "Set-CalendarProcessing ResourceDelegates", user.id)[0] == []
+
+
 def test_project_transfer_hides_feedback_but_owner_can_delete_it(db: Session) -> None:
     user = User(email="owner@example.test", is_active=True)
     other = User(email="other@example.test", is_active=True)
@@ -202,3 +238,16 @@ def test_feedback_http_flow(db: Session, monkeypatch: pytest.MonkeyPatch) -> Non
         assert client.post("/generator/feedback", json=payload).status_code == 409
         assert client.delete(f"/generator/feedback/{feedback['id']}").status_code == 204
         assert client.get("/knowledge/facts").json() == []
+
+
+def test_generation_error_does_not_create_feedback_reference(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    user = User(email="owner@example.test", is_active=True)
+    db.add(user)
+    db.commit()
+    monkeypatch.setattr(
+        generator.ai_service, "generate_script_with_db", AsyncMock(side_effect=GenerationError("truncated"))
+    )
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(generator.generate_script(GenerateRequest(prompt="test"), db, user))
+    assert exc.value.status_code == 502
+    assert exc.value.detail == "truncated"

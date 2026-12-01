@@ -160,6 +160,7 @@ class KnowledgeFactReview(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     status: Literal["reviewed", "rejected"]
     note: str = Field(min_length=1, max_length=4000)
+    feedback_correction: KnowledgeFactCreate | None = None
 
 
 class KnowledgeFactResponse(BaseModel):

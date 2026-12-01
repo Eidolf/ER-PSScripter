@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { getSnippets, createSnippet } from '../api/snippets';
 import type { Snippet } from '../api/snippets';
@@ -229,7 +230,8 @@ export default function Generator() {
             }
         } catch (error) {
             console.error("Generation failed", error);
-            alert("Failed to generate script. Please check backend connection and API keys.");
+            const detail: unknown = axios.isAxiosError(error) ? error.response?.data?.detail : undefined;
+            alert(typeof detail === 'string' ? detail : "Failed to generate script. Please check the backend connection.");
         } finally {
             setGenerating(false);
         }

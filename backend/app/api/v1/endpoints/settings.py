@@ -29,6 +29,7 @@ DEFAULT_KEYS = {
     "EMBEDDING_PROVIDER": "",
     "OPENAI_API_KEY": "",
     "OPENAI_MODEL": "gpt-4o",
+    "LOCAL_BUILTIN_MODEL": "llama3",
     "OPENAI_BASE_URL": "",
     "AZURE_OPENAI_ENDPOINT": "",
     "AZURE_OPENAI_API_VERSION": "2024-02-15-preview",
@@ -122,12 +123,13 @@ async def test_connection(request: TestConnectionRequest, db: Session = Depends(
         "AZURE_OPENAI_DEPLOYMENT_NAME": request.azure_deployment,
         "AZURE_OPENAI_API_VERSION": request.azure_api_version,
         "OPENAI_MODEL": request.model or "gpt-3.5-turbo",  # Use provided model or fallback
+        "LOCAL_BUILTIN_MODEL": request.model or "llama3",
     }
 
     try:
         # We'll reuse AIService's init_client but need to expose it or refactor.
         # Accessing protected method _init_client is dirty but quick for now.
-        client, _ = ai_service._init_client(config)
+        client, model_to_use = ai_service._init_client(config)
 
         # Perform a lightweight call. List models is good for OpenAI.
         # For Azure, list models might differ.
@@ -138,12 +140,6 @@ async def test_connection(request: TestConnectionRequest, db: Session = Depends(
         try:
             if isinstance(client, openai.AsyncAzureOpenAI | openai.AsyncOpenAI):
                 # Use the configured model
-                model_to_use = request.model
-                if request.provider == "azure":
-                    model_to_use = request.azure_deployment
-                elif not model_to_use:
-                    model_to_use = "gpt-3.5-turbo"
-
                 # Just try to generate a tiny string
                 await client.chat.completions.create(
                     model=cast(Any, model_to_use),
@@ -151,9 +147,7 @@ async def test_connection(request: TestConnectionRequest, db: Session = Depends(
                     max_tokens=1,
                 )
             else:
-                # Sync client (fallback if service accidentally returns sync)
-                # But we changed service to Async.
-                pass
+                return {"success": False, "error": "AI provider credentials are not configured"}
 
         except Exception as e:
             return {"success": False, "error": str(e)}

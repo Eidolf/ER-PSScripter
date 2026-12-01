@@ -4,10 +4,11 @@ import re
 import subprocess
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 from sqlalchemy.orm import Session
 
-from app.models.knowledge import KnowledgeEntity
+from app.models.knowledge import KnowledgeEntity, KnowledgeFact
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,18 @@ class PowerShellKnowledgeValidator:
             raise ValueError("PowerShell parser returned an invalid response")
         return result
 
-    def validate_semantics(self, script_content: str, db: Session) -> dict[str, Any]:
+    @staticmethod
+    def _delegate_window(xaml: list[str]) -> ElementTree.Element | None:
+        if len(xaml) != 1:
+            return None
+        try:
+            return ElementTree.fromstring(xaml[0])
+        except ElementTree.ParseError:
+            return None  # Not a static XAML tree; no conclusion about its controls.
+
+    def validate_semantics(
+        self, script_content: str, db: Session, reviewed_facts: list[KnowledgeFact] | None = None,
+    ) -> dict[str, Any]:
         try:
             parsed = self._parse_commands(script_content)
         except (OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -60,8 +72,16 @@ class PowerShellKnowledgeValidator:
             }
 
         findings: list[dict[str, Any]] = []
+        delegate_facts = [
+            f.id for f in reviewed_facts or []
+            if f.review_status == "reviewed" and f.kind == "correction" and f.entity is not None
+            and (f.entity.canonical_name or "").lower() == "set-calendarprocessing"
+            and (f.parameter_name or "").lower() == "resourcedelegates"
+            and (f.value_type, f.cardinality) == ("identity", "many")
+        ]
         checked = 0
         unresolved = 0
+        delegate_command = False
         for command in parsed["commands"]:
             name = command.get("name")
             if not isinstance(name, str):
@@ -72,14 +92,10 @@ class PowerShellKnowledgeValidator:
                 .all()
             )
             arguments = command.get("parameters", [])
-            if len(matches) != 1:
-                unresolved += len(arguments)
-                continue
-            details = matches[0].structured_details
-            if not isinstance(details, dict):
-                unresolved += len(arguments)
-                continue
-            parameters = details.get("parameters", [])
+            check_delegates = bool(delegate_facts and name.lower() == "set-calendarprocessing")
+            delegate_command |= check_delegates
+            details = matches[0].structured_details if len(matches) == 1 else None
+            parameters = details.get("parameters", []) if isinstance(details, dict) else []
             if not isinstance(parameters, list):
                 unresolved += len(arguments)
                 continue
@@ -92,6 +108,23 @@ class PowerShellKnowledgeValidator:
             for argument in arguments:
                 parameter = argument.get("name")
                 kind = argument.get("kind")
+                if check_delegates and str(parameter).lower() == "resourcedelegates" and (
+                    kind == "boolean" or (kind == "split_delegate_property" and parsed.get("delegateJoins"))
+                ):
+                    finding = {
+                        "code": "type_mismatch" if kind == "boolean" else "delegate_string_roundtrip",
+                        "command": name, "parameter": parameter, "line": argument.get("line"),
+                        "fact_ids": delegate_facts,
+                        "message": (
+                            "A Boolean is not a recipient identity." if kind == "boolean" else
+                            "The script joins the delegate property into text and splits it for the save parameter. "
+                            "Keep the identity collection separate from display text."
+                        ),
+                    }
+                    if finding not in findings:  # The WhatIf and write paths can use the same splat.
+                        findings.append(finding)
+                        checked += 1
+                    continue
                 expected = types.get(parameter.lower()) if isinstance(parameter, str) else None
                 type_name = parameter_types.get(parameter.lower(), "") if isinstance(parameter, str) else ""
                 if expected is None or kind not in {"boolean", "collection"}:
@@ -114,7 +147,7 @@ class PowerShellKnowledgeValidator:
                         }
                     )
 
-            mappings = details.get("mappings", [])
+            mappings = details.get("mappings", []) if isinstance(details, dict) else []
             if isinstance(mappings, list):
                 for mapping in mappings:
                     if not isinstance(mapping, dict):
@@ -139,6 +172,32 @@ class PowerShellKnowledgeValidator:
                             }
                         )
 
+        if delegate_command and parsed.get("delegateInputs"):
+            window = self._delegate_window(parsed.get("xaml", []))
+            nodes = list(window.iter()) if window is not None else []
+            readonly = any(
+                node.tag.rsplit("}", 1)[-1] == "DataGridTextColumn"
+                and node.get("IsReadOnly", "").lower() == "true"
+                and re.search(r"\{Binding\s+(?:Path=)?ResourceDelegates\s*[,}]", node.get("Binding", ""))
+                for node in nodes
+            )
+            x_name = "{http://schemas.microsoft.com/winfx/2006/xaml}Name"
+            for control in parsed["delegateInputs"]:
+                if control_name := control.get("control"):
+                    if window is None or any(control_name in (n.get(x_name), n.get("Name")) for n in nodes):
+                        continue
+                    message = f"FindName('{control_name}') supplies the delegate edit but is absent from literal XAML."
+                else:
+                    message = f"${control['variable']}.Text supplies a delegate edit but has no visible definition."
+                checked += 1
+                findings.append({
+                    "code": "unbound_delegate_input", "parameter": "ResourceDelegates",
+                    "line": control["line"], "fact_ids": delegate_facts,
+                    "message": (
+                        message + (" Its ResourceDelegates grid column is also read-only." if readonly else "")
+                    ),
+                })
+
         return {
             "status": "findings" if findings else ("partial" if unresolved or not checked else "checked"),
             "findings": findings,
@@ -161,7 +220,9 @@ class PowerShellKnowledgeValidator:
         # Filter standard builtin common verbs/nouns if necessary, keep unique
         return list(set(matches))
 
-    def validate_script(self, script_content: str, db: Session) -> dict[str, Any]:
+    def validate_script(
+        self, script_content: str, db: Session, reviewed_facts: list[KnowledgeFact] | None = None,
+    ) -> dict[str, Any]:
         invoked_cmdlets = self.extract_invoked_cmdlets(script_content)
         verified_cmdlets: list[dict[str, Any]] = []
         unverified_cmdlets: list[str] = []
@@ -208,7 +269,7 @@ class PowerShellKnowledgeValidator:
                 if total_cmdlets > 0
                 else "No external cmdlets detected."
             ),
-            "semantics": self.validate_semantics(script_content, db),
+            "semantics": self.validate_semantics(script_content, db, reviewed_facts),
         }
 
 

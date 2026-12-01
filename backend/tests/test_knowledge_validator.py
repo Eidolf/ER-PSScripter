@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -5,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.db.base import Base
-from app.models.knowledge import KnowledgeEntity
+from app.models.knowledge import KnowledgeEntity, KnowledgeFact
 from app.services.knowledge_validator import PowerShellKnowledgeValidator
 
 
@@ -145,3 +146,62 @@ def test_invalid_powershell_is_not_reported_as_checked(db: MagicMock) -> None:
 
     assert report["status"] == "unavailable"
     assert report["findings"][0]["code"] == "syntax_error"
+
+
+def test_exchange_fixture_exposes_scoped_delegate_conflicts(db: MagicMock) -> None:
+    script = (Path(__file__).parents[1] / "benchmarks" / "Exchange-CalendarSettings.ps1").read_text()
+    entity = KnowledgeEntity(canonical_name="Set-CalendarProcessing", category="cmdlet")
+    db.query.return_value.filter.return_value.all.return_value = [entity]
+    correction = KnowledgeFact(
+        id=7, entity=entity, parameter_name="ResourceDelegates", kind="correction",
+        review_status="reviewed", value_type="identity", cardinality="many",
+    )
+    validator = PowerShellKnowledgeValidator()
+    assert not validator.validate_semantics(script, db)["findings"]
+    report = validator.validate_semantics(script, db, [correction])
+    assert report["status"] == "findings"
+    assert [(f["code"], f["line"], f["fact_ids"]) for f in report["findings"]] == [
+        ("delegate_string_roundtrip", 506, [7]), ("unbound_delegate_input", 425, [7]),
+    ]
+    assert "read-only" in report["findings"][1]["message"]
+    lookup = '$BulkResourceDelegates = $window.FindName("DelegateInput")\n'
+    missing = script.replace("$CalendarGrid.ItemsSource", lookup + "$CalendarGrid.ItemsSource", 1)
+    findings = validator.validate_semantics(missing, db, [correction])["findings"]
+    assert any("absent from literal XAML" in f["message"] for f in findings)
+    defined = missing.replace('<TextBlock FontSize="18"', '<TextBox x:Name="DelegateInput"/>\n<TextBlock FontSize="18"')
+    assert not any(
+        f["code"] == "unbound_delegate_input"
+        for f in validator.validate_semantics(defined, db, [correction])["findings"]
+    )
+
+
+def test_literal_splat_only_when_definition_reaches_command(db: MagicMock) -> None:
+    db.query.return_value.filter.return_value.all.return_value[0].structured_details["mappings"] = []
+    validator = PowerShellKnowledgeValidator()
+    definite = validator.validate_semantics("$p = @{ Members = $true }; if ($go) { Get-Example @p }", db)
+    assert [finding["code"] for finding in definite["findings"]] == ["type_mismatch"]
+    ambiguous = validator.validate_semantics(
+        "$p = @{ Members = $true }; $p.Members = $inputValue; Get-Example @p\n"
+        "if ($test) { $q = @{ Members = $true } }; Get-Example @q", db,
+    )
+    assert ambiguous["metrics"]["unresolved"] == 2
+    assert not ambiguous["findings"]
+
+
+def test_display_formatting_and_initialized_alternative_input_are_not_errors(db: MagicMock) -> None:
+    entity = KnowledgeEntity(canonical_name="Set-CalendarProcessing", category="cmdlet")
+    db.query.return_value.filter.return_value.all.return_value = [entity]
+    correction = KnowledgeFact(
+        id=7, entity=entity, parameter_name="ResourceDelegates", kind="correction",
+        review_status="reviewed", value_type="identity", cardinality="many",
+    )
+    script = """
+$delegateBox = $window.FindName('EditBox')
+$display = $row.ResourceDelegates -join ','
+if ($changed) { $row.ResourceDelegates = Get-Recipient $delegateBox.Text }
+$p = @{ ResourceDelegates = $row.ResourceDelegates }
+Set-CalendarProcessing @p
+"""
+    report = PowerShellKnowledgeValidator().validate_semantics(script, db, [correction])
+    assert report["status"] == "partial"
+    assert not report["findings"]

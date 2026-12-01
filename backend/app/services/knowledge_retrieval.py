@@ -89,12 +89,13 @@ class KnowledgeRetrievalService:
         return list(dict.fromkeys(tokens))
 
     async def retrieve_knowledge_for_prompt(
-        self, db: Session, prompt: str, limit: int = 8, min_trust: float = 0.5
+        self, db: Session, prompt: str, limit: int = 8, min_trust: float = 0.5,
+        context_terms: list[str] | None = None,
     ) -> list[KnowledgeSearchResult]:
         results: dict[int, KnowledgeSearchResult] = {}
 
         # 1. Exact & Token/Cmdlet Matching (High confidence)
-        tokens = self.extract_powershell_tokens(prompt)
+        tokens = list(dict.fromkeys(self.extract_powershell_tokens(prompt) + (context_terms or [])))
         for token in tokens:
             if "-" in token or "." in token or re.search(r"[a-z][A-Z]", token):
                 matches = (

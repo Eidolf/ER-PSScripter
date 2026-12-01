@@ -66,7 +66,7 @@ ER-PSScripter is a production-ready application designed to analyze, manage, and
    *Tip: Use `COMPOSE_PROFILES=llm` if you want to use the completely offline, built-in AI service.*
 
 ## Key Features (New)
-- **Hybrid AI Config**: Use **Local (Simulated)** models for free indexing/learning and **Azure/OpenAI** for high-quality generation.
+- **Hybrid AI Config**: Configure local or cloud providers for embeddings and generation independently.
 - **RAG Learning**: The system learns from your existing snippets.
 - **Function Detection**: Automatically tags PowerShell functions with `ƒ` badge.
 
@@ -84,6 +84,63 @@ user assertions, not automatically verified. The generator can apply optional
 project, product, version and module scope. Semantic validation is limited and
 does not guarantee correctness. The application backup does not include knowledge
 or snippet versions: use a complete database backup before migrations or rollback.
+
+### Improving an existing script with a local model
+
+- The user-supplied [Exchange calendar baseline](backend/benchmarks/Exchange-CalendarSettings.ps1)
+  is an unmodified regression input, **not a working or safe production script**.
+  Import it as a whole script through Snippet Library, then explicitly select it
+  under Generator > Select Context. It is not automatically imported into a database.
+- Start the Compose `llm` profile, install an Ollama model with
+  `scripts/pull-model.sh <model>`, and select **Local (Built-in / Offline)** as
+  LLM provider. Set **Built-in Ollama model** to the installed model name and
+  test the connection. This setting is independent of the cloud model name.
+  Select local embeddings too if prompts must not go to an external embedding
+  provider. The local embedding model may need an initial download.
+- Select the baseline and enter the requested change. Search uses the prompt
+  and technical identifiers from explicitly selected scripts; reviewed private
+  facts still require matching scope. The model receives the complete selected
+  script and is asked to preserve existing behavior and return the full script.
+  Use a model/context window large enough for both the input and full output.
+  A small model can still produce incorrect or incomplete results; inspect and
+  test the result in a non-production environment, including WhatIf, GUI
+  bindings and Exchange permissions. Parser validation does not prove correctness.
+- A negative rating creates private, unverified feedback. It does not train model
+  weights or automatically become knowledge. To make a correction reusable,
+  find its `candidate_id` via authenticated `GET /api/v1/generator/feedback`,
+  then submit `POST /api/v1/knowledge/facts/{candidate_id}/review` with a
+  reviewed correction, for example:
+
+  ```json
+  {
+    "status": "reviewed",
+    "note": "Checked against documentation and regression test",
+    "feedback_correction": {
+      "entity_id": 123,
+      "parameter_name": "ResourceDelegates",
+      "meaning": "Recipient identities acting as resource delegates.",
+      "value_type": "identity",
+      "cardinality": "many",
+      "kind": "correction",
+      "prior_decision": "The generated code treated delegates as a Boolean.",
+      "test_reference": "path/to/your-regression-test",
+      "evidence": [
+        {
+          "source": "Microsoft Learn",
+          "reference": "https://learn.microsoft.com/en-us/powershell/module/exchangepowershell/set-calendarprocessing"
+        }
+      ]
+    }
+  }
+  ```
+
+  Replace the example entity ID, decision and test reference with verified
+  values. For project feedback include its original `project_id` inside
+  `feedback_correction`; optionally add matching product, version and module
+  scope. Source evidence and test references are assertions, not automatically
+  checked. Only reviewed matching facts are included in later prompts; deleting
+  feedback deletes its linked correction. Positive ratings are recorded but do
+  not train the model. The review workflow currently requires the API.
 
 The Knowledge Explorer includes an interactive relationship graph with category
 filters and multiple layouts. Some schema-join edges are inferred from shared

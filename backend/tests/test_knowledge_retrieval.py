@@ -1,5 +1,7 @@
 import asyncio
+import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -16,8 +18,108 @@ from app.models.snippet import Snippet
 from app.models.user import User
 from app.schemas.generator import GenerateRequest
 from app.services import ai_service as ai_module
-from app.services.ai_service import AIService, KnowledgeFactRetrievalError
+from app.services.ai_service import AIService, GenerationError, KnowledgeFactRetrievalError
 from app.services.knowledge_retrieval import KnowledgeRetrievalService
+
+
+def test_builtin_local_uses_its_own_model_without_api_key() -> None:
+    client, model = AIService()._init_client({
+        "LLM_PROVIDER": "local_builtin", "OPENAI_MODEL": "gpt-4o-mini", "LOCAL_BUILTIN_MODEL": "llama3.2",
+    })
+    assert str(client.base_url) == "http://ollama:11434/v1/"
+    assert model == "llama3.2"
+    assert AIService()._init_client({"LLM_PROVIDER": "local_builtin"})[1] == "llama3"
+    assert AIService()._init_client({"LLM_PROVIDER": "openai"}) == (None, None)
+
+
+def test_selected_baseline_drives_knowledge_and_reviewed_fact_retrieval(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        user = User(email="owner@example.test", is_active=True)
+        entity = KnowledgeEntity(
+            canonical_name="Set-CalendarProcessing", category="cmdlet",
+            description="Calendar settings", trust_level=1.0,
+        )
+        db.add_all([user, entity])
+        db.flush()
+        fact = KnowledgeFact(
+            entity_id=entity.id, owner_id=user.id, parameter_name="ResourceDelegates",
+            meaning="Use recipient identities for delegates", value_type="identity", cardinality="many",
+            evidence=[{"source": "Microsoft", "reference": "reference#resourcedelegates"}],
+            review_status="reviewed", kind="correction", prior_decision="Previously saved displayed names.",
+        )
+        db.add(fact)
+        db.commit()
+        script = (Path(__file__).parent.parent / "benchmarks" / "Exchange-CalendarSettings.ps1").read_text()
+        selected = Snippet(id=999, name="Original", content=script)
+        completion = AsyncMock(return_value=SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="updated script"), finish_reason="stop")],
+            usage=None,
+        ))
+        service = AIService()
+        monkeypatch.setattr(service, "_get_config", lambda _db: {})
+        monkeypatch.setattr(service, "_init_client", lambda _config: (
+            SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=completion))), "local"
+        ))
+        monkeypatch.setattr(
+            ai_module.embedding_service, "generate_embedding", AsyncMock(side_effect=ValueError("not configured"))
+        )
+        validated = []
+
+        def validate(_script: str, _db: Session, facts: list[KnowledgeFact]) -> dict[str, object]:
+            validated.extend(f.id for f in facts)
+            return {}
+
+        monkeypatch.setattr(ai_module.powershell_validator, "validate_script", validate)
+        prompt = (
+            "Erweitere mein bestehendes PowerShell-Skript um die Möglichkeit, den Freigeber von "
+            "Ressourcenpostfächern zu ändern. Gib die notwendigen Codeänderungen vollständig aus."
+        )
+        result = asyncio.run(service.generate_script_with_db(prompt, [selected], db, owner_id=user.id))
+        assert "Set-CalendarProcessing" in result["rag_info"]["knowledge_entities"]
+        assert result["rag_info"]["reviewed_fact_ids"] == [fact.id]
+        messages = completion.await_args.kwargs["messages"]
+        assert script in messages[0]["content"]
+        assert "### Selected script: Original" in messages[0]["content"]
+        assert "complete updated script" in messages[0]["content"]
+        assert "Correct conflicting selected code" in messages[0]["content"]
+        assert fact.prior_decision not in messages[0]["content"]
+        records, _ = json.JSONDecoder().raw_decode(messages[1]["content"].split("(scoped data): ", 1)[1])
+        assert records[0]["prior_decision"] == fact.prior_decision
+        assert records[0]["meaning"] == fact.meaning
+        assert 506 in records[0]["inspect_selected_lines"][0]["lines"]
+        assert validated == [fact.id]
+
+        assert asyncio.run(KnowledgeRetrievalService().retrieve_knowledge_for_prompt(db, prompt)) == []
+    engine.dispose()
+
+
+def test_generation_failure_is_not_returned_as_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    service = AIService()
+    monkeypatch.setattr(service, "_get_config", lambda _db: {})
+    monkeypatch.setattr(service, "_init_client", lambda _config: (None, None))
+    with Session() as db, pytest.raises(GenerationError):
+        asyncio.run(service.generate_script_with_db("example", [], db))
+
+
+def test_truncated_output_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    completion = AsyncMock(return_value=SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="partial"), finish_reason="length")], usage=None,
+    ))
+    service = AIService()
+    monkeypatch.setattr(service, "_get_config", lambda _db: {})
+    monkeypatch.setattr(service, "_init_client", lambda _config: (
+        SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=completion))), "local"
+    ))
+    monkeypatch.setattr(
+        ai_module.embedding_service, "generate_embedding", AsyncMock(side_effect=ValueError("not configured"))
+    )
+    monkeypatch.setattr(
+        ai_module.knowledge_retrieval_service, "retrieve_knowledge_for_prompt", AsyncMock(return_value=[])
+    )
+    with Session() as db, pytest.raises(GenerationError, match="truncated"):
+        asyncio.run(service.generate_script_with_db("example", [], db))
 
 
 def test_reviewed_fact_retrieval_respects_scope_and_conflicts() -> None:
@@ -106,7 +208,7 @@ def test_generator_receives_reviewed_scoped_facts(monkeypatch: pytest.MonkeyPatc
         db.add(fact)
         db.commit()
         completion = AsyncMock(return_value=SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content="Get-Example"))],
+            choices=[SimpleNamespace(message=SimpleNamespace(content="Get-Example"), finish_reason="stop")],
             usage=None,
         ))
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=completion)))
@@ -119,7 +221,7 @@ def test_generator_receives_reviewed_scoped_facts(monkeypatch: pytest.MonkeyPatc
         monkeypatch.setattr(
             ai_module.knowledge_retrieval_service, "retrieve_knowledge_for_prompt", AsyncMock(return_value=[])
         )
-        monkeypatch.setattr(ai_module.powershell_validator, "validate_script", lambda _script, _db: {})
+        monkeypatch.setattr(ai_module.powershell_validator, "validate_script", lambda _script, _db, _facts: {})
 
         result = asyncio.run(service.generate_script_with_db(
             "Get-Example -Members", [], db, owner_id=user.id, product="Example"
