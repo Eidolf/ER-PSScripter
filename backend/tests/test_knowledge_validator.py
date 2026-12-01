@@ -161,9 +161,9 @@ def test_exchange_fixture_exposes_scoped_delegate_conflicts(db: MagicMock) -> No
     report = validator.validate_semantics(script, db, [correction])
     assert report["status"] == "findings"
     assert [(f["code"], f["line"], f["fact_ids"]) for f in report["findings"]] == [
-        ("delegate_string_roundtrip", 506, [7]), ("unbound_delegate_input", 425, [7]),
+        ("unbound_delegate_input", 425, [7]),
     ]
-    assert "read-only" in report["findings"][1]["message"]
+    assert "read-only" in report["findings"][0]["message"]
     lookup = '$BulkResourceDelegates = $window.FindName("DelegateInput")\n'
     missing = script.replace("$CalendarGrid.ItemsSource", lookup + "$CalendarGrid.ItemsSource", 1)
     findings = validator.validate_semantics(missing, db, [correction])["findings"]
@@ -186,6 +186,52 @@ def test_literal_splat_only_when_definition_reaches_command(db: MagicMock) -> No
     )
     assert ambiguous["metrics"]["unresolved"] == 2
     assert not ambiguous["findings"]
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        "$p = @{ Members = $true }",
+        "$p.Members = $true",
+        "$p['Members'] = $true",
+    ],
+)
+def test_splat_is_unresolved_when_its_table_is_written_in_a_loop(db: MagicMock, write: str) -> None:
+    db.query.return_value.filter.return_value.all.return_value[0].structured_details["mappings"] = []
+    script = (
+        "$p = @{ Members = @('alice') }\n"
+        "foreach ($i in 1..2) {\n"
+        "    Get-Example @p\n"
+        f"    {write}\n"
+        "}\n"
+    )
+
+    report = PowerShellKnowledgeValidator().validate_semantics(script, db)
+
+    assert report["status"] == "partial"
+    assert report["findings"] == []
+    assert report["metrics"]["checked"] == 0
+    assert report["metrics"]["unresolved"] == 1
+
+
+def test_delegate_string_roundtrip_is_still_detected_without_loop_writes(db: MagicMock) -> None:
+    entity = KnowledgeEntity(canonical_name="Set-CalendarProcessing", category="cmdlet")
+    db.query.return_value.filter.return_value.all.return_value = [entity]
+    correction = KnowledgeFact(
+        id=7, entity=entity, parameter_name="ResourceDelegates", kind="correction",
+        review_status="reviewed", value_type="identity", cardinality="many",
+    )
+    script = (
+        "$display = @{ ResourceDelegates = $row.ResourceDelegates -join ',' }\n"
+        "$p = @{ ResourceDelegates = $row.ResourceDelegates -split ',' }\n"
+        "Set-CalendarProcessing @p\n"
+    )
+
+    report = PowerShellKnowledgeValidator().validate_semantics(script, db, [correction])
+
+    assert [(finding["code"], finding["line"]) for finding in report["findings"]] == [
+        ("delegate_string_roundtrip", 2),
+    ]
 
 
 def test_display_formatting_and_initialized_alternative_input_are_not_errors(db: MagicMock) -> None:

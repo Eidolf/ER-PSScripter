@@ -67,8 +67,9 @@ class AIService:
             if provider == "local_builtin":
                 # Internal Docker URL for the built-in Ollama service
                 base_url = "http://ollama:11434/v1"
-                # Default to a small/fast model if none specified
-                model = config.get("LOCAL_BUILTIN_MODEL") or "llama3"
+                model = config.get("LOCAL_BUILTIN_MODEL")
+                if not model:
+                    model = config.get("OPENAI_MODEL") or "llama3"
                 api_key = "local-builtin"  # Dummy key
             else:
                 base_url = config.get("OPENAI_BASE_URL") or None  # Empty string -> None
@@ -340,7 +341,7 @@ class AIService:
                 raise GenerationError("The model response was truncated; increase the model's output limit")
             content = response.choices[0].message.content
             if not content:
-                raise ValueError("The model returned an empty response")
+                raise GenerationError("The model returned an empty response")
 
             # Extract Code and Explanation using Regex
             match = re.search(r"```(?:powershell)?\s*(.*?)\s*```", content, re.DOTALL)

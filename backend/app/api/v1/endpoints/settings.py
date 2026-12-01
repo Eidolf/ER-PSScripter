@@ -45,12 +45,16 @@ SECRETS = ["OPENAI_API_KEY", "ENTRA_CLIENT_SECRET"]
 
 
 def _ensure_defaults(db: Session) -> None:
+    settings = {setting.key: setting for setting in db.query(SystemSetting).all()}
     for key, default_val in DEFAULT_KEYS.items():
-        exists = db.query(SystemSetting).filter(SystemSetting.key == key).first()
-        if not exists:
-            # Check if secret
-            is_secret = key in SECRETS
-            db.add(SystemSetting(key=key, value=default_val, is_secret=is_secret))
+        if key not in settings:
+            value = default_val
+            if key == "LOCAL_BUILTIN_MODEL" and settings.get("LLM_PROVIDER") is not None:
+                provider = settings["LLM_PROVIDER"].value
+                legacy_model = settings.get("OPENAI_MODEL")
+                if provider == "local_builtin" and legacy_model and legacy_model.value:
+                    value = legacy_model.value
+            db.add(SystemSetting(key=key, value=value, is_secret=key in SECRETS))
     db.commit()
 
 

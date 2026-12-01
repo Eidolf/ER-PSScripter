@@ -36,12 +36,32 @@ function Test-DelegateOperation($value, $operators) {
 
 $variables = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true)
 
+function Test-TableWrite($reference) {
+    $target = $reference
+    while ($target.Parent -is [System.Management.Automation.Language.MemberExpressionAst] -or
+        $target.Parent -is [System.Management.Automation.Language.IndexExpressionAst]) {
+        $target = $target.Parent
+    }
+    $assignment = $target.Parent
+    return ($assignment -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $assignment.Left -eq $target)
+}
+
 function Get-LiteralSplat($splat) {
     # Resolve only a dominating literal assignment in the same script block. An intervening
     # read/write may alias or mutate the table; do not infer keys in that case.
     $parents = for ($p = $splat.Parent; $p; $p = $p.Parent) {
         $p
         if ($p -is [System.Management.Automation.Language.ScriptBlockAst]) { break }
+    }
+    $loops = @($parents | Where-Object { $_ -is [System.Management.Automation.Language.LoopStatementAst] })
+    foreach ($loop in $loops) {
+        $loopReferences = @($variables | Where-Object {
+            $_.VariablePath.UserPath -eq $splat.VariablePath.UserPath -and
+            $_.Extent.StartOffset -gt $loop.Extent.StartOffset -and
+            $_.Extent.EndOffset -le $loop.Extent.EndOffset
+        })
+        if ($loopReferences | Where-Object { Test-TableWrite $_ }) { return }
     }
     $references = @($variables | Where-Object {
         $_.VariablePath.UserPath -eq $splat.VariablePath.UserPath -and

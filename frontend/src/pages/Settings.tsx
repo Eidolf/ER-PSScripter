@@ -485,10 +485,11 @@ export default function Settings() {
 
                     {provider === "local_builtin" && (
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                            <label htmlFor="local-builtin-model" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                                 Built-in Ollama model
                             </label>
                             <input
+                                id="local-builtin-model"
                                 value={formValues["LOCAL_BUILTIN_MODEL"] || 'llama3'}
                                 onChange={e => handleInputChange("LOCAL_BUILTIN_MODEL", e.target.value)}
                                 className="w-full p-2 border rounded-lg bg-gray-50 dark:bg-gray-700 dark:border-gray-600 dark:text-white"

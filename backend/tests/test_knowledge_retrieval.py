@@ -28,6 +28,9 @@ def test_builtin_local_uses_its_own_model_without_api_key() -> None:
     })
     assert str(client.base_url) == "http://ollama:11434/v1/"
     assert model == "llama3.2"
+    assert AIService()._init_client({
+        "LLM_PROVIDER": "local_builtin", "OPENAI_MODEL": "qwen2.5-coder:3b",
+    })[1] == "qwen2.5-coder:3b"
     assert AIService()._init_client({"LLM_PROVIDER": "local_builtin"})[1] == "llama3"
     assert AIService()._init_client({"LLM_PROVIDER": "openai"}) == (None, None)
 
@@ -119,6 +122,25 @@ def test_truncated_output_is_not_accepted(monkeypatch: pytest.MonkeyPatch) -> No
         ai_module.knowledge_retrieval_service, "retrieve_knowledge_for_prompt", AsyncMock(return_value=[])
     )
     with Session() as db, pytest.raises(GenerationError, match="truncated"):
+        asyncio.run(service.generate_script_with_db("example", [], db))
+
+
+def test_empty_model_response_keeps_its_specific_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    completion = AsyncMock(return_value=SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=""), finish_reason="stop")], usage=None,
+    ))
+    service = AIService()
+    monkeypatch.setattr(service, "_get_config", lambda _db: {})
+    monkeypatch.setattr(service, "_init_client", lambda _config: (
+        SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=completion))), "local"
+    ))
+    monkeypatch.setattr(
+        ai_module.embedding_service, "generate_embedding", AsyncMock(side_effect=ValueError("not configured"))
+    )
+    monkeypatch.setattr(
+        ai_module.knowledge_retrieval_service, "retrieve_knowledge_for_prompt", AsyncMock(return_value=[])
+    )
+    with Session() as db, pytest.raises(GenerationError, match="empty response"):
         asyncio.run(service.generate_script_with_db("example", [], db))
 
 
