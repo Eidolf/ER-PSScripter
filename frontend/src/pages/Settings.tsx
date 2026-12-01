@@ -427,7 +427,8 @@ export default function Settings() {
                 azure_endpoint: formValues["AZURE_OPENAI_ENDPOINT"],
                 azure_deployment: formValues["AZURE_OPENAI_DEPLOYMENT_NAME"],
                 azure_api_version: formValues["AZURE_OPENAI_API_VERSION"],
-                model: formValues["OPENAI_MODEL"]
+                model: formValues["LLM_PROVIDER"] === "local_builtin"
+                    ? formValues["LOCAL_BUILTIN_MODEL"] : formValues["OPENAI_MODEL"]
             };
 
             const result = await testConnection(config);
@@ -481,6 +482,21 @@ export default function Settings() {
                             <option value="local_builtin">Local (Built-in / Offline)</option>
                         </select>
                     </div>
+
+                    {provider === "local_builtin" && (
+                        <div>
+                            <label htmlFor="local-builtin-model" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                Built-in Ollama model
+                            </label>
+                            <input
+                                id="local-builtin-model"
+                                value={formValues["LOCAL_BUILTIN_MODEL"] || 'llama3'}
+                                onChange={e => handleInputChange("LOCAL_BUILTIN_MODEL", e.target.value)}
+                                className="w-full p-2 border rounded-lg bg-gray-50 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                            />
+                            <p className="text-xs text-gray-500 mt-1">Install this model in the built-in Ollama service before generating.</p>
+                        </div>
+                    )}
 
                     {/* Embedding Provider Select */}
                     <div>

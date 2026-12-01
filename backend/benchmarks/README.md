@@ -1,5 +1,13 @@
 # Offline knowledge benchmark
 
+`Exchange-CalendarSettings.ps1` is the user's unchanged 546-line baseline.
+It contains incomplete delegate-related changes and must not be used in
+production as-is. The exact German request and this fixture exercise context-based
+retrieval in `tests/test_knowledge_retrieval.py`; that mocked test does not
+measure the quality of a real model's generated script. For measurements using
+the actual selected script and reviewed corrections, see the
+[fact influence comparison](../../FACT_INFLUENCE_IMPROVEMENT.md).
+
 This benchmark compares the pre-evolution cmdlet-name verdict with the current
 semantic validator and exercises the real fact creation, review and retrieval
 paths. It can also score paired, separately captured generator responses. It
@@ -7,9 +15,10 @@ never calls an LLM or sends data over the network.
 
 ## Evidence and scope
 
-- The exchange incident was reported by the user, but its original prompt,
+- At the time this dataset was created, the exchange incident's original prompt,
   generated code, affected parameter names and correction were not supplied.
-  The Exchange examples here are **reconstructions**, not recorded failures.
+  The original baseline and a later request are now available separately, but
+  the Exchange dataset examples remain **reconstructions**, not recorded failures.
   They use types and concepts from the pinned Microsoft Learn source in
   `cases.json`; positive and unknown controls are constructed examples.
 - A second retrieval scenario is grounded in historical commit
@@ -34,8 +43,9 @@ never calls an LLM or sends data over the network.
   endpoint functions, checks retrieval before and after explicit owner review,
   and probes a different owner and version. It also checks the fact's formatted
   model-context fields. This measures the learning workflow and fact fields,
-  **not** whether a model uses the fact correctly. The validator still reads legacy
-  `structured_details`, not the newly reviewed facts.
+  **not** whether a model uses the fact correctly. Both replay arms deliberately
+  validate against legacy `structured_details` before fact creation. The generator
+  additionally supplies its scoped reviewed corrections to the semantic validator.
 - Labels, documentation and corrected facts share a source and should not be
   considered independent expert adjudication. This small corpus is useful for
   regression detection, not a statistically meaningful quality estimate.

@@ -101,6 +101,24 @@ def review_knowledge_fact(
         raise HTTPException(status_code=404, detail="Knowledge fact not found")
     if fact.review_status != "candidate":
         raise HTTPException(status_code=409, detail="Fact has already been reviewed")
+    if review.feedback_correction is not None:
+        correction = review.feedback_correction
+        if review.status != "reviewed" or fact.entity_id is not None:
+            raise HTTPException(status_code=422, detail="Only feedback candidates can be converted during review")
+        if correction.kind != "correction" or correction.project_id != fact.project_id:
+            raise HTTPException(status_code=422, detail="A correction must retain the feedback project scope")
+        if not correction.evidence or not correction.test_reference:
+            raise HTTPException(status_code=422, detail="Source evidence and a regression test reference are required")
+        if not db.get(KnowledgeEntity, correction.entity_id):
+            raise HTTPException(status_code=404, detail="Knowledge entity not found")
+        if correction.snippet_version_id is not None:
+            raise HTTPException(status_code=422, detail="Feedback corrections cannot reference a snippet version")
+        provenance = list(fact.evidence or [])
+        if len(correction.evidence) + len(provenance) > 20:
+            raise HTTPException(status_code=422, detail="Evidence including feedback provenance exceeds the limit")
+        for key, value in correction.model_dump().items():
+            setattr(fact, key, value)
+        fact.evidence = correction.model_dump()["evidence"] + provenance
     if review.status == "reviewed":
         if fact.entity_id is None:
             raise HTTPException(

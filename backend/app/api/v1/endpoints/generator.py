@@ -20,7 +20,7 @@ from app.schemas.generator import (
     GenerationFeedbackCreate,
     GenerationFeedbackResponse,
 )
-from app.services.ai_service import AIService
+from app.services.ai_service import AIService, GenerationError
 
 router = APIRouter()
 ai_service = AIService()
@@ -54,10 +54,13 @@ async def generate_script(
         # if len(context_snippets) != len(request.snippet_ids):
         #     logger.warning("Some requested snippets were not found.")
 
-    result = await ai_service.generate_script_with_db(
-        request.prompt, context_snippets, db, current_user.id, request.project_id,
-        request.product, request.product_version, request.module_name,
-    )
+    try:
+        result = await ai_service.generate_script_with_db(
+            request.prompt, context_snippets, db, current_user.id, request.project_id,
+            request.product, request.product_version, request.module_name,
+        )
+    except GenerationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     # Result is now a dict { "content": ..., "usage": ... }
     # Or string if error (though service should ideally return consistent type, let's handle both)

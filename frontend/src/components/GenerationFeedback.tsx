@@ -61,7 +61,7 @@ export default function GenerationFeedback({ context, code }: { context: Generat
                                 <input type="checkbox" checked={includeDiff} onChange={e => setIncludeDiff(e.target.checked)} />
                                 <span>Include a diff between the generated result and current editor code. Both snapshots are sent to the server; the diff may contain sensitive code or secrets.</span>
                             </label>
-                            <p>Feedback is private to your account, stored for review, and not automatically used as knowledge. Do not include secrets in the reason or diff.</p>
+                            <p>Feedback is private and not automatically used as knowledge. A correction can be reviewed and converted using the knowledge facts API; see the project documentation. Do not include secrets in the reason or diff.</p>
                             <button type="button" disabled={saving} onClick={() => void submit('corrected')} className="self-start rounded bg-blue-700 px-3 py-1 text-white disabled:opacity-50">Submit correction feedback</button>
                         </div>
                     )}

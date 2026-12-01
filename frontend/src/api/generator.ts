@@ -112,10 +112,8 @@ export const submitGenerationFeedback = async (
 
 
 export const generateScript = async (request: GenerateRequest): Promise<GenerateResponse> => {
-    // Increase timeout for AI generation as it might take longer than standard requests
-    // Increase timeout for AI generation as it might take longer than standard requests
     const response = await client.post<GenerateResponse>('/generator/generate', request, {
-        timeout: 60000 // 60 seconds
+        timeout: 600000
     });
     return response.data;
 };
