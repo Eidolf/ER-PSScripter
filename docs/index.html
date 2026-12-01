@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ER-PSScripter | AI-Driven PowerShell Script Generator</title>
+    <meta name="description" content="AI-driven PowerShell Script Generator & Snippet Manager with Hybrid RAG, PSScriptAnalyzer compliance, and FastAPI + React architecture.">
+    <meta property="og:title" content="ER-PSScripter">
+    <meta property="og:description" content="AI-driven PowerShell Script Generator & Snippet Manager with Hybrid RAG and PSScriptAnalyzer validation.">
+    <meta property="og:image" content="https://eidolf.github.io/ER-PSScripter/assets/logo.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <link rel="icon" type="image/png" href="assets/logo.png">
+</head>
+
+<body>
+    <div class="fixed-background"></div>
+
+    <nav class="navbar">
+        <div class="container nav-container">
+            <a href="#" class="logo">⚡ ER-PSScripter</a>
+            <div class="nav-links">
+                <a href="#features">Features</a>
+                <a href="#tech">Tech Stack</a>
+                <a href="https://github.com/Eidolf/ER-PSScripter" target="_blank" rel="noopener noreferrer" class="github-btn">GitHub</a>
+            </div>
+        </div>
+    </nav>
+
+    <header class="hero">
+        <div class="container hero-container">
+            <div class="hero-content">
+                <div class="badge">Production-Ready • Hybrid RAG</div>
+                <h1>AI PowerShell <span class="text-gradient">Script Studio</span></h1>
+                <p>Analyze, manage, and generate PSScriptAnalyzer-compliant PowerShell scripts. Combines a local or cloud Hybrid RAG pipeline with snippet learning and function detection.</p>
+                <div class="hero-btns">
+                    <a href="https://github.com/Eidolf/ER-PSScripter" target="_blank" rel="noopener noreferrer" class="btn btn-primary">View on GitHub</a>
+                    <a href="#features" class="btn btn-secondary">Explore Features</a>
+                </div>
+            </div>
+            <div class="hero-image">
+                <div class="hero-logo-card">
+                    <img src="assets/logo.png" alt="ER-PSScripter Logo">
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <section id="features" class="section">
+        <div class="container">
+            <div class="section-header">
+                <h2>Key <span class="text-gradient">Features</span></h2>
+                <p>Built for PowerShell automation engineers who need reproducible, validated scripts.</p>
+            </div>
+            <div class="features-grid">
+                <div class="glass-card">
+                    <div class="card-icon">🧠</div>
+                    <h3>Hybrid AI Config</h3>
+                    <p>Configure local Ollama models or cloud LLM providers independently for embeddings and script generation.</p>
+                </div>
+                <div class="glass-card">
+                    <div class="card-icon">📚</div>
+                    <h3>RAG Snippet Learning</h3>
+                    <p>Learns from your existing PowerShell snippet library and reviewed knowledge facts to match your environment.</p>
+                </div>
+                <div class="glass-card">
+                    <div class="card-icon">🔍</div>
+                    <h3>Function Detection</h3>
+                    <p>Automatically detects and tags PowerShell functions while checking code quality against PSScriptAnalyzer rules.</p>
+                </div>
+                <div class="glass-card">
+                    <div class="card-icon">🛡️</div>
+                    <h3>Security First</h3>
+                    <p>OAuth2 authentication, Helmet, CORS, rate limiting, and Docker Compose profiles for offline air-gapped LLM execution.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section id="tech" class="section">
+        <div class="container">
+            <div class="section-header">
+                <h2>Tech Stack & <span class="text-gradient">Quickstart</span></h2>
+            </div>
+            <div class="tech-tags">
+                <span class="tech-tag">FastAPI (Python)</span>
+                <span class="tech-tag">React + TypeScript</span>
+                <span class="tech-tag">Vite</span>
+                <span class="tech-tag">SQLAlchemy</span>
+                <span class="tech-tag">Ollama / Hybrid RAG</span>
+                <span class="tech-tag">Docker</span>
+            </div>
+            <div class="code-block">
+                <pre>git clone https://github.com/Eidolf/ER-PSScripter.git
+cd ER-PSScripter
+docker compose up -d</pre>
+            </div>
+        </div>
+    </section>
+
+    <footer>
+        <div class="container">
+            <p>Part of the <a href="https://eidolf.github.io/">Eidolf Project Portfolio</a> • <a href="https://github.com/Eidolf/ER-PSScripter" target="_blank" rel="noopener noreferrer">GitHub Repository</a></p>
+        </div>
+    </footer>
+</body>
+
+</html>
