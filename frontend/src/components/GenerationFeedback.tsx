@@ -3,11 +3,12 @@ import axios from 'axios';
 import { submitGenerationFeedback } from '../api/generator';
 import type { FeedbackCategory, GenerationContext } from '../api/generator';
 
-export default function GenerationFeedback({ context, code }: { context: GenerationContext; code: string }) {
+export default function GenerationFeedback({ context }: { context: GenerationContext }) {
     const [corrected, setCorrected] = useState(false);
     const [category, setCategory] = useState<FeedbackCategory | ''>('');
     const [reason, setReason] = useState('');
     const [includeDiff, setIncludeDiff] = useState(false);
+    const [correctedCode, setCorrectedCode] = useState('');
     const [saving, setSaving] = useState(false);
     const [submitted, setSubmitted] = useState(false);
     const [error, setError] = useState('');
@@ -19,7 +20,7 @@ export default function GenerationFeedback({ context, code }: { context: Generat
             await submitGenerationFeedback(context, outcome, outcome === 'corrected' ? {
                 category: category || undefined,
                 reason: reason.trim() || undefined,
-                correctedCode: includeDiff ? code : undefined,
+                correctedCode: includeDiff ? correctedCode : undefined,
             } : undefined);
             setSubmitted(true);
         } catch (err) {
@@ -32,7 +33,7 @@ export default function GenerationFeedback({ context, code }: { context: Generat
     };
 
     return (
-        <section className="max-h-64 shrink-0 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700 p-3 text-sm text-gray-800 dark:text-gray-200">
+        <section className="max-h-[55vh] shrink-0 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700 p-3 text-sm text-gray-800 dark:text-gray-200">
             {submitted ? <p role="status">Feedback saved. Corrections remain unverified until reviewed.</p> : (
                 <>
                     <p className="mb-2 font-semibold">Feedback on the latest generated result</p>
@@ -59,10 +60,26 @@ export default function GenerationFeedback({ context, code }: { context: Generat
                             </label>
                             <label className="flex items-start gap-2">
                                 <input type="checkbox" checked={includeDiff} onChange={e => setIncludeDiff(e.target.checked)} />
-                                <span>Include a diff between the generated result and current editor code. Both snapshots are sent to the server; the diff may contain sensitive code or secrets.</span>
+                                <span>Include a diff between the generated result and the corrected code entered below. Both snapshots are sent to the server; the diff may contain sensitive code or secrets.</span>
                             </label>
+                            {includeDiff && (
+                                <label>
+                                    Corrected code for the diff
+                                    <textarea
+                                        value={correctedCode}
+                                        onChange={e => setCorrectedCode(e.target.value)}
+                                        maxLength={50000}
+                                        rows={10}
+                                        spellCheck={false}
+                                        aria-required="true"
+                                        className="mt-1 block w-full resize-y rounded border p-2 font-mono dark:bg-gray-800"
+                                        placeholder="Paste the complete corrected code here. The main editor will not be changed."
+                                    />
+                                    {!correctedCode.trim() && <span>Enter corrected code to include a diff.</span>}
+                                </label>
+                            )}
                             <p>Feedback is private and not automatically used as knowledge. A correction can be reviewed and converted using the knowledge facts API; see the project documentation. Do not include secrets in the reason or diff.</p>
-                            <button type="button" disabled={saving} onClick={() => void submit('corrected')} className="self-start rounded bg-blue-700 px-3 py-1 text-white disabled:opacity-50">Submit correction feedback</button>
+                            <button type="button" disabled={saving || (includeDiff && !correctedCode.trim())} onClick={() => void submit('corrected')} className="self-start rounded bg-blue-700 px-3 py-1 text-white disabled:opacity-50">Submit correction feedback</button>
                         </div>
                     )}
                     {error && <p role="alert" className="mt-2 text-red-600 dark:text-red-400">{error}</p>}
