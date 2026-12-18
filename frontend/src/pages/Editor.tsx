@@ -509,7 +509,7 @@ Write-Output "Current date is: $date"
                     </div>
 
                     {semanticValidation?.code === code && <SemanticValidationNotice report={semanticValidation.report} />}
-                    {generationContext && <GenerationFeedback key={generationContext.generationId} context={generationContext} code={code} />}
+                    {generationContext && <GenerationFeedback key={generationContext.generationId} context={generationContext} />}
                     {showTerminal && (
                         <div className="bg-gray-900 rounded-xl shadow-lg h-2/5 overflow-hidden flex flex-col min-h-[150px]">
                             <div className="flex justify-between items-center px-4 py-2 border-b border-gray-700 bg-gray-800">
