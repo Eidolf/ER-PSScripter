@@ -12,6 +12,7 @@ export default function GenerationFeedback({ context }: { context: GenerationCon
     const [saving, setSaving] = useState(false);
     const [submitted, setSubmitted] = useState(false);
     const [error, setError] = useState('');
+    const correctionTooLong = Array.from(correctedCode).length > 50000;
 
     const submit = async (outcome: 'usable' | 'corrected') => {
         setSaving(true);
@@ -33,7 +34,7 @@ export default function GenerationFeedback({ context }: { context: GenerationCon
     };
 
     return (
-        <section className="max-h-[55vh] shrink-0 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700 p-3 text-sm text-gray-800 dark:text-gray-200">
+        <section className="max-h-[55vh] min-h-0 shrink overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700 p-3 text-sm text-gray-800 dark:text-gray-200">
             {submitted ? <p role="status">Feedback saved. Corrections remain unverified until reviewed.</p> : (
                 <>
                     <p className="mb-2 font-semibold">Feedback on the latest generated result</p>
@@ -68,18 +69,19 @@ export default function GenerationFeedback({ context }: { context: GenerationCon
                                     <textarea
                                         value={correctedCode}
                                         onChange={e => setCorrectedCode(e.target.value)}
-                                        maxLength={50000}
                                         rows={10}
                                         spellCheck={false}
                                         aria-required="true"
+                                        aria-invalid={correctionTooLong}
                                         className="mt-1 block w-full resize-y rounded border p-2 font-mono dark:bg-gray-800"
                                         placeholder="Paste the complete corrected code here. The main editor will not be changed."
                                     />
                                     {!correctedCode.trim() && <span>Enter corrected code to include a diff.</span>}
+                                    {correctionTooLong && <span role="alert" className="text-red-600 dark:text-red-400">Corrected code exceeds 50,000 characters. Shorten it or submit feedback without a diff.</span>}
                                 </label>
                             )}
                             <p>Feedback is private and not automatically used as knowledge. A correction can be reviewed and converted using the knowledge facts API; see the project documentation. Do not include secrets in the reason or diff.</p>
-                            <button type="button" disabled={saving || (includeDiff && !correctedCode.trim())} onClick={() => void submit('corrected')} className="self-start rounded bg-blue-700 px-3 py-1 text-white disabled:opacity-50">Submit correction feedback</button>
+                            <button type="button" disabled={saving || (includeDiff && (!correctedCode.trim() || correctionTooLong))} onClick={() => void submit('corrected')} className="self-start rounded bg-blue-700 px-3 py-1 text-white disabled:opacity-50">Submit correction feedback</button>
                         </div>
                     )}
                     {error && <p role="alert" className="mt-2 text-red-600 dark:text-red-400">{error}</p>}
